@@ -160,7 +160,8 @@ for (const [format, copyAs] of [['parquet', 'FORMAT parquet'], ['json', 'FORMAT 
       { name: `orders.${format}`, mimeType: 'application/octet-stream', buffer: readFileSync(file) },
     ])
     await page.getByText('You’re looking at your own files').waitFor()
-    await page.locator('table.answer').waitFor()
+    await page.getByRole('button', { name: 'year', exact: true }).click()
+    await page.getByRole('rowheader', { name: '2026' }).waitFor()
     assert.deepEqual(await cells(page), [['2025', '10'], ['2026', '1,500']])
   })
 }
