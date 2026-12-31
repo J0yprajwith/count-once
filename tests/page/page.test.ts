@@ -178,6 +178,19 @@ for (const [what, pattern] of [['worker', '**/*worker*.js'], ['WebAssembly file'
   })
 }
 
+test('the database starts in a browser that has no room for a copy of it', async () => {
+  const page = await open('', (p) =>
+    p.addInitScript(() => {
+      // What Chrome does when a page wants to keep more than there is storage for
+      const full = () => Promise.reject(new TypeError('Failed to fetch'))
+      Response.prototype.blob = full
+      Response.prototype.arrayBuffer = full
+    }),
+  )
+  await page.locator('table.answer').waitFor()
+  assert.match(await headline(page), /460/)
+})
+
 test('a strange link doesn’t break the page', async () => {
   for (const filter of [`${'NOT '.repeat(8000)}TRUE`, `${'POSITION('.repeat(5000)}`]) {
     const page = await open(`#total=refunds.refunded&where=${encodeURIComponent(filter)}`)

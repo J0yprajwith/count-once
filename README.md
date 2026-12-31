@@ -2,6 +2,8 @@
 
 A join can count the same row twice, and the total still looks fine. Count Once gives you the right total, the SQL for it, and the rows an ordinary join would have counted more than once.
 
+**[Try it in your browser](https://count-once.vercel.app)**, with nothing to install.
+
 ![Sales and refunds by city. Refunds for Hyderabad are 460, and an ordinary join says 1,380](docs/start.png)
 
 You describe your tables once, in an [Apache Ossie](https://ossie.apache.org/) model: what they are, how they connect, and what each total means. Then you pick totals and how to split them. Count Once works out the joins, or refuses when there is no right answer.

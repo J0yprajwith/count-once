@@ -26,44 +26,46 @@ async function open(onProgress: (part: number) => void): Promise<BrowserDatabase
     mvp: { mainModule: mvpModule, mainWorker: mvpWorker },
     eh: { mainModule: ehModule, mainWorker: ehWorker },
   })
+  const address = (file: string) => new URL(file, location.href).href
   // A worker made from text follows this page's rules about which addresses it may contact
   // (Content-Security-Policy in index.html). One made from a file wouldn't.
-  const script = URL.createObjectURL(new Blob([`importScripts(${JSON.stringify(new URL(bundle.mainWorker!, location.href).href)})`], { type: 'text/javascript' }))
+  const script = URL.createObjectURL(new Blob([REPORT_FAILURES, `importScripts(${JSON.stringify(address(bundle.mainWorker!))})`], { type: 'text/javascript' }))
   const worker = new Worker(script)
-  // DuckDB doesn't report either of these two failures, and would leave the page waiting for ever.
-  const broken = new Promise<never>((_, reject) => worker.addEventListener('error', () => reject(new Error('Part of it couldn’t be downloaded.'))))
-  const module = download(bundle.mainModule, onProgress)
+  const broken = new Promise<never>((_, reject) => {
+    const failed = (e: Event) => {
+      // It is dealt with here, so it is neither a crash of the page nor a message for DuckDB.
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      reject(new Error('Part of it couldn’t be downloaded.'))
+    }
+    worker.addEventListener('error', failed)
+    worker.addEventListener('message', (e) => e.data === FAILED && failed(e))
+  })
   try {
-    return await Promise.race([broken, module.then((url) => connect(worker, url))])
+    return await Promise.race([broken, connect(worker, address(bundle.mainModule), onProgress)])
   } catch (problem) {
     worker.terminate()
     throw problem
   }
 }
 
-/** Fetches a file and returns an address that can't fail any more. */
-async function download(url: string, onProgress: (part: number) => void): Promise<string> {
-  const response = await fetch(url).catch(() => undefined)
-  if (!response?.ok || !response.body) throw new Error('Part of it couldn’t be downloaded.')
-  const total = Number(response.headers.get('content-length'))
-  let loaded = 0
-  const counted = response.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, out) {
-        loaded += chunk.length
-        // The length is that of the compressed file, if it is compressed, so this can go past the end.
-        if (total) onProgress(Math.min(1, loaded / total))
-        out.enqueue(chunk)
-      },
-    }),
-  )
-  return URL.createObjectURL(await new Response(counted, { headers: { 'content-type': 'application/wasm' } }).blob())
-}
+const FAILED = 'failed'
 
-async function connect(worker: Worker, module: string): Promise<BrowserDatabase> {
+/**
+ * DuckDB says nothing when its WebAssembly file doesn't download, and the page would wait for
+ * ever. This makes the worker tell the page.
+ *
+ * Downloading the file here first, to be sure of it, isn't an option: it is 36 MB, and a
+ * browser with little storage can't keep a copy.
+ */
+const REPORT_FAILURES = `addEventListener('unhandledrejection', (e) => { e.preventDefault(); postMessage('${FAILED}') });`
+
+async function connect(worker: Worker, module: string, onProgress: (part: number) => void): Promise<BrowserDatabase> {
   const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), worker)
-  await db.instantiate(module, null)
-  URL.revokeObjectURL(module)
+  await db.instantiate(module, null, ({ bytesLoaded, bytesTotal }) => {
+    // The total is that of the compressed file, if it is compressed, so this can go past the end.
+    if (bytesTotal) onProgress(Math.min(1, bytesLoaded / bytesTotal))
+  })
   const connection = await db.connect()
   return {
     run: async (sql) => void (await connection.query(sql)),
