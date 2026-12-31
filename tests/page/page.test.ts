@@ -1,11 +1,13 @@
 // The page itself, in a real browser: npm run test:page. It needs Chrome, or Edge with BROWSER=msedge.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium, type Browser, type Page } from 'playwright-core'
+import { openDatabase } from '../../src/node-db.ts'
 
 const DIST = join(import.meta.dirname, '../../dist')
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.woff2': 'font/woff2' }
@@ -139,6 +141,29 @@ test('files that can’t be read say why', async () => {
   await page.setInputFiles('input[type=file]', { name: 'latin.csv', mimeType: 'text/csv', buffer: Buffer.from('id,name\n1,José\n2,Müller\n', 'latin1') })
   await page.getByText('isn’t saved as UTF-8').waitFor()
 })
+
+// DuckDB's readers for these come from its own site, so this can only be tested where that can be reached.
+const canFetchReaders = await fetch('https://extensions.duckdb.org/').then(
+  () => true,
+  () => false,
+)
+for (const [format, copyAs] of [['parquet', 'FORMAT parquet'], ['json', 'FORMAT json']]) {
+  test(`a ${format} file is read like a CSV file`, { skip: canFetchReaders ? false : 'extensions.duckdb.org can’t be reached' }, async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'count-once-')), `orders.${format}`)
+    const db = await openDatabase()
+    await db.run(`COPY (SELECT 1 AS order_id, TIMESTAMP '2025-12-31 23:30:00' AS at, 10 AS fee UNION ALL SELECT 2, TIMESTAMP '2026-01-01 10:00:00', 1500) TO '${file.replaceAll("'", "''")}' (${copyAs})`)
+    db.close()
+    const page = await open()
+    await page.locator('table.answer').waitFor()
+    await page.setInputFiles('input[type=file]', [
+      { name: 'model.yaml', mimeType: 'text/plain', buffer: Buffer.from(MODEL) },
+      { name: `orders.${format}`, mimeType: 'application/octet-stream', buffer: readFileSync(file) },
+    ])
+    await page.getByText('You’re looking at your own files').waitFor()
+    await page.locator('table.answer').waitFor()
+    assert.deepEqual(await cells(page), [['2025', '10'], ['2026', '1,500']])
+  })
+}
 
 for (const [what, pattern] of [['worker', '**/*worker*.js'], ['WebAssembly file', '**/*.wasm']]) {
   test(`if the database’s ${what} doesn’t download, the page says so and can try again`, async () => {
