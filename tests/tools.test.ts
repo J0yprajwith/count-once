@@ -13,9 +13,16 @@ import { SHOP_DATA, SHOP_MODEL } from '../src/data/shop.ts'
 import { openDatabase } from '../src/node-db.ts'
 
 const root = join(import.meta.dirname, '..')
+
+/** A new folder with these files in it. */
+function folderWith(files: Record<string, string | Buffer>): string {
+  const folder = mkdtempSync(join(tmpdir(), 'count-once-'))
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(folder, name), content)
+  return folder
+}
 const SHOP = join(root, 'examples/bookshop')
 const cli = (...args: string[]) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.ts'), ...args], { encoding: 'utf8' })
+  const { status, stdout, stderr } = spawnSync(process.execPath, ['--no-warnings', join(root, 'src/cli.ts'), ...args], { encoding: 'utf8', env: { ...process.env, TZ: 'Asia/Kolkata' } })
   return { status, stdout, stderr }
 }
 
@@ -56,6 +63,75 @@ test('check --data finds a key that isn’t unique', () => {
   const { status, stdout } = cli('check', join(folder, 'model.yaml'), '--data', folder)
   assert.equal(status, 1)
   assert.match(stdout, /id is a key of a, but 2 rows of a have id 2/)
+})
+
+const SMALL = `version: 0.3.0.dev0
+name: small
+datasets:
+  - name: orders
+    source: orders
+    fields:
+      - {name: month, expression: {sql: MONTH(placed)}}
+      - {name: year, expression: {sql: YEAR(placed)}}
+      - {name: fee, expression: {sql: fee}}
+    metrics:
+      - {name: fees, expression: {sql: SUM(fee)}}
+`
+const PLACED = 'placed,fee\n2026-10-31T22:00:00Z,1000\n2026-11-01T10:00:00Z,7\n'
+
+test('check --data finds a column that isn’t there', () => {
+  const folder = folderWith({ 'model.yaml': SMALL.replace('SUM(fee)', 'SUM(source.fees)'), 'orders.csv': PLACED })
+  const { status, stdout } = cli('check', join(folder, 'model.yaml'), '--data', folder)
+  assert.equal(status, 1)
+  assert.match(stdout, /orders\.fees doesn’t work on this data.*does not have a column named "fees"/)
+  assert.doesNotMatch(stdout, /is fine/)
+})
+
+test('times with a time zone are UTC on every computer, and a year isn’t written 2,026', () => {
+  const folder = folderWith({ 'model.yaml': SMALL, 'orders.csv': PLACED })
+  const { stdout } = cli('ask', join(folder, 'model.yaml'), '--data', folder, '-m', 'orders.fees', '-b', 'orders.year', '-b', 'orders.month')
+  assert.match(stdout, /^2026 +10 +1,000\n2026 +11 +7$/m)
+})
+
+test('a problem with the files is one sentence, not a crash', () => {
+  const problem = (files: Record<string, string | Buffer>, ...args: string[]) => {
+    const folder = folderWith(files)
+    const { status, stderr } = cli(...args.map((arg) => arg.replace('$', folder)))
+    assert.doesNotMatch(stderr, /node:internal|\n {4}at /)
+    return `${status} ${stderr}`
+  }
+  const QUESTION = ['ask', '$/model.yaml', '--data', '$', '-m', 'orders.fees']
+  assert.match(problem({ 'model.yaml': SMALL.replace('SUM(fee)', 'SUM(source.fees)'), 'orders.csv': PLACED }, ...QUESTION), /^1 Binder Error.*named "fees"/)
+  assert.match(problem({ 'model.yaml': SMALL, 'orders.csv': PLACED, 'Orders.tsv': PLACED }, ...QUESTION), /^1 .*would both be the table orders/)
+  assert.match(problem({ 'a.csv': PLACED, 'a.tsv': PLACED }, 'guess', '$'), /^1 .*would both be the table a/)
+  assert.match(problem({ 'a.csv': Buffer.from('id,name\n1,José\n2,Müller\n', 'latin1') }, 'guess', '$'), /^1 .*isn’t saved as UTF-8/)
+  assert.match(problem({}, 'check', '$'), /^2 There is no file called/)
+})
+
+test('an option that would do nothing is a mistake', () => {
+  const model = join(SHOP, 'model.yaml')
+  const folder = folderWith({ 'question.json': '{"metrics": ["order_lines.sales"]}' })
+  assert.match(cli('check', model, '-m', 'x').stderr, /check doesn’t take --metric/)
+  assert.match(cli('sql', model, '-m', 'order_lines.sales', '--data', 'x').stderr, /sql doesn’t take --data/)
+  const both = cli('sql', model, '--query', join(folder, 'question.json'), '-b', 'customers.city')
+  assert.deepEqual([both.status, /not both/.test(both.stderr)], [2, true])
+})
+
+test('ask --json gives JSON for a refusal too', () => {
+  const { status, stdout } = cli('ask', join(SHOP, 'model.yaml'), '--data', join(SHOP, 'data'), '-m', 'refunds.refunded', '-b', 'books.genre', '--json')
+  assert.equal(status, 1)
+  assert.equal((JSON.parse(stdout) as { error: { code: string } }).error.code, 'E_NO_PATH')
+})
+
+test('files that Windows writes can be read: with a mark at the start, or in UTF-16', () => {
+  const folder = folderWith({
+    'utf16.yaml': Buffer.from(`\ufeff${SMALL}`, 'utf16le'),
+    'marked.yaml': `\ufeff${SMALL}`,
+    'marked.json': '\ufeff{"metrics": ["order_lines.sales"]}',
+  })
+  assert.equal(cli('check', join(folder, 'utf16.yaml')).status, 0)
+  assert.equal(cli('check', join(folder, 'marked.yaml')).status, 0)
+  assert.equal(cli('sql', join(SHOP, 'model.yaml'), '--query', join(folder, 'marked.json')).status, 0)
 })
 
 test('a model can’t read files through its own SQL', () => {
