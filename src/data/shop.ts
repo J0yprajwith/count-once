@@ -93,11 +93,11 @@ metrics:
   - name: sales_per_customer
     display_name: sales per customer
     datatype: Float
-    expression: {sql: SUM(order_lines.amount) / COUNT(customers.customer_id)}
+    expression: {sql: "SUM(order_lines.amount) / NULLIF(COUNT(customers.customer_id), 0)"}
   - name: refund_rate
     display_name: refunds as % of sales
     datatype: Float
-    expression: {sql: 100 * AGG(refunds.refunded) / AGG(order_lines.sales)}
+    expression: {sql: "100 * AGG(refunds.refunded) / NULLIF(AGG(order_lines.sales), 0)"}
 `
 
 export const SHOP_DATA = `

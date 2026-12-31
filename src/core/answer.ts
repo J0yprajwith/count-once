@@ -35,7 +35,7 @@ export interface Result {
   refusal?: Refusal
   sql?: string
   answer?: Answer
-  ordinary?: { sql: string; answer: Answer }
+  ordinary?: { sql: string; answer?: Answer }
   /** Cells where the ordinary join is wrong. Rows are those of `answer`. */
   differences: Difference[]
   /** Rows of the answer that the ordinary join leaves out, and rows it adds. */
@@ -48,29 +48,37 @@ export interface Result {
 
 const SHOWN = 60
 
-export async function ask(db: Database, model: Model, input: unknown, proven?: ReadonlySet<string>): Promise<Result> {
+/** What can be said about a question with only the model: a refusal, or the SQL. */
+export function explain(model: Model, input: unknown, proven?: ReadonlySet<string>): Result {
   const result: Result = { differences: [], lost: [], extra: [], recounts: [] }
   try {
     const query: Query = readQuery(input)
-    const question = (result.question = resolve(query, model))
-    const plan = (result.plan = planQuestion(question))
-    result.sql = planToSql(plan, { proven })
-    result.answer = sortRows(await execute(db, result.sql), plan.dimensions.length)
+    result.question = resolve(query, model)
+    result.plan = planQuestion(result.question)
+    result.sql = planToSql(result.plan, { proven })
   } catch (problem) {
     if (!(problem instanceof Refusal)) throw problem
     result.refusal = problem
-    result.plan = undefined
   }
+  const sql = result.question?.measures.length ? ordinarySql(result.question) : undefined
+  if (sql) result.ordinary = { sql }
+  return result
+}
+
+export async function ask(db: Database, model: Model, input: unknown, proven?: ReadonlySet<string>): Promise<Result> {
+  const result = explain(model, input, proven)
+  if (result.plan) result.answer = sortRows(await execute(db, result.sql!), result.plan.dimensions.length)
   const { question, plan, answer } = result
   // Without totals there is nothing to count twice.
   if (!question || question.measures.length === 0 || result.refusal?.code === 'E_UNSUPPORTED_QUERY') return result
 
-  const sql = ordinarySql(question)
+  const sql = result.ordinary?.sql
   if (!sql) return result
   const keys = question.dimensions.length
-  result.ordinary = { sql, answer: sortRows(await execute(db, sql), keys) }
-  if (answer) compare(result, answer, result.ordinary.answer, keys)
-  else result.inflated = await inflation(db, question, result.ordinary.answer)
+  const ordinary = sortRows(await execute(db, sql), keys)
+  result.ordinary = { sql, answer: ordinary }
+  if (answer) compare(result, answer, ordinary, keys)
+  else result.inflated = await inflation(db, question, ordinary)
 
   const components = [...new Set(question.measures.flatMap((m) => m.components))]
   for (const home of new Set(components.map((c) => c.home))) {

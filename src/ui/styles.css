@@ -1,0 +1,612 @@
+/* Two inks on plain paper. Navy prints what is true; the second ink prints everything an
+   ordinary join adds by mistake, slightly out of place, the way a misprint looks. */
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#eef2f6, #0f1728);
+  --sheet: light-dark(#ffffff, #18233a);
+  --ink: light-dark(#17233c, #e6ecf7);
+  --soft: light-dark(#53617b, #9dabc6);
+  --rule: light-dark(#cbd5e1, #34425f);
+  --over: light-dark(#d4145a, #ff7aa6);
+  --over-wash: light-dark(#fbdce8, #4a1c35);
+  --display: 'Red Hat Display Variable', system-ui, sans-serif;
+  --body: 'Red Hat Text Variable', system-ui, sans-serif;
+  --mono: 'Red Hat Mono Variable', ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1rem/1.5 var(--body);
+}
+
+.page {
+  max-width: 78rem;
+  margin: 0 auto;
+  padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 3rem;
+}
+.page.over {
+  outline: 3px dashed var(--ink);
+  outline-offset: -0.75rem;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+pre {
+  margin: 0;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--display);
+}
+h3 {
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+h4 {
+  font-size: 1rem;
+  font-weight: 600;
+}
+p {
+  max-width: 44rem;
+  text-wrap: pretty;
+}
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+code,
+pre,
+textarea {
+  font-family: var(--mono);
+}
+code {
+  font-size: 0.9375em;
+}
+.quiet {
+  color: var(--soft);
+  font-size: 0.9375rem;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* Buttons */
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.3125rem 0.75rem;
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--ink);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+button[aria-pressed='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+button.plain {
+  background: none;
+}
+
+/* Top of the page */
+
+header {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.25rem 1.5rem;
+  align-items: baseline;
+}
+h1 {
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+  margin-top: 1.5rem;
+}
+.mistake {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-left: auto;
+  cursor: pointer;
+}
+.mistake input {
+  accent-color: var(--over);
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+}
+
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+main {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  gap: 1.75rem;
+  align-items: start;
+  margin-top: 1.75rem;
+}
+
+/* Question */
+
+.change {
+  display: none;
+}
+aside {
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  /* Room for focus rings, which the scrolling would cut off */
+  padding: 0.25rem;
+  margin: -0.25rem;
+}
+
+.builder {
+  display: grid;
+  gap: 1.5rem;
+}
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+legend {
+  padding: 0;
+  margin-bottom: 0.5rem;
+  font: 700 1.1875rem/1.3 var(--display);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.chips button {
+  text-align: left;
+}
+.chips button.unfit:not([aria-pressed='true']) {
+  background: none;
+  border-style: dashed;
+  color: var(--soft);
+}
+.chips small {
+  opacity: 0.75;
+}
+fieldset input {
+  width: 100%;
+  padding: 0.5rem 0.625rem;
+  font: 0.9375rem var(--mono);
+  color: inherit;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+fieldset .quiet {
+  margin-top: 0.375rem;
+}
+::placeholder {
+  color: var(--soft);
+  opacity: 0.8;
+}
+
+/* Result */
+
+.result {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: clamp(1rem, 3vw, 2.25rem);
+}
+.result > * + * {
+  margin-top: 2.5rem;
+}
+.result > .notice + * {
+  margin-top: 1.5rem;
+}
+section > * + * {
+  margin-top: 0.75rem;
+}
+
+.headline h2 {
+  font-size: clamp(1.75rem, 1.1rem + 2.4vw, 2.875rem);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.headline h2 > span {
+  display: block;
+}
+.headline p {
+  font-size: 1.0625rem;
+}
+.headline .quiet {
+  font-size: 0.9375rem;
+}
+
+/* A number printed twice */
+.misprint {
+  white-space: nowrap;
+  color: var(--over);
+  text-shadow:
+    0.07em 0.07em 0 var(--over-wash),
+    0.13em 0.13em 0 var(--over-wash);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+table.answer {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+caption {
+  text-align: left;
+  color: var(--soft);
+  font-size: 0.9375rem;
+  padding-bottom: 0.5rem;
+}
+.answer th,
+.answer td {
+  padding: 0.5rem 1.75rem 0.5rem 0;
+  text-align: left;
+  vertical-align: baseline;
+  border-bottom: 1px solid var(--rule);
+}
+.answer thead th {
+  font-weight: 600;
+  border-bottom: 2px solid var(--ink);
+  vertical-align: bottom;
+}
+.answer tbody th {
+  font-weight: 500;
+}
+.answer tbody th small {
+  display: block;
+  font-weight: 400;
+  color: var(--over);
+}
+.answer .number {
+  text-align: right;
+  padding: 0.5rem 0 0.5rem 2.25rem;
+}
+.answer .value {
+  display: inline-block;
+  min-width: 3.5rem;
+  font-weight: 600;
+  font-size: 1.125rem;
+}
+.answer del {
+  color: var(--over);
+  margin-right: 0.625rem;
+}
+.answer .none {
+  color: var(--soft);
+  font-weight: 400;
+}
+.answer.refused .value {
+  color: var(--over);
+  text-decoration: line-through;
+  font-weight: 400;
+}
+
+/* Rows as slips of paper */
+
+.piles {
+  display: grid;
+  gap: 1.75rem;
+}
+.piles > div > * + * {
+  margin-top: 0.625rem;
+}
+.slips {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.75rem 2rem;
+}
+.slip {
+  position: relative;
+  /* Room for the copies that stick out behind it */
+  margin: 0 0.375rem 0.375rem 0;
+}
+.face,
+.copy {
+  border-radius: 3px;
+}
+.face {
+  position: relative;
+  display: flex;
+  gap: 0.875rem;
+  align-items: baseline;
+  padding: 0.5rem 0.75rem;
+  background: var(--sheet);
+  border: 1.5px solid var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.face strong {
+  color: var(--over);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.copy {
+  position: absolute;
+  inset: 0;
+  background: var(--over-wash);
+  border: 1.5px solid var(--over);
+  transform: translate(calc(var(--n) * 0.375rem), calc(var(--n) * 0.375rem));
+  /* The furthest copy goes at the back. */
+  z-index: calc(var(--n) * -1);
+}
+.slips {
+  isolation: isolate;
+}
+.slip.gone .face {
+  background: none;
+  border: 1.5px dashed var(--over);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .copy {
+    animation: slide-out 0.35s ease-out backwards;
+  }
+  @keyframes slide-out {
+    from {
+      transform: none;
+    }
+  }
+}
+
+/* Workings */
+
+.working {
+  padding-left: 1.375rem;
+  max-width: 48rem;
+}
+.working li + li {
+  margin-top: 0.5rem;
+}
+.working li::marker {
+  font-weight: 600;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+}
+.switch {
+  display: flex;
+}
+.switch button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+.switch button:last-child {
+  border-radius: 0 4px 4px 0;
+  margin-left: -1px;
+}
+.bar .plain {
+  margin-left: auto;
+}
+.sql {
+  overflow: auto;
+  max-height: 26rem;
+  padding: 1rem;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  background: var(--paper);
+  border-left: 4px solid var(--ink);
+}
+.sql.wrong {
+  border-left-color: var(--over);
+}
+.sql b {
+  font-weight: 700;
+}
+
+/* Diagram */
+
+.diagram {
+  display: block;
+}
+.diagram .table rect {
+  fill: var(--sheet);
+  stroke: var(--rule);
+  stroke-width: 1.5;
+}
+.diagram text {
+  fill: var(--ink);
+  font: 500 0.9375rem var(--body);
+}
+.diagram .home rect {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+.diagram .home text {
+  fill: var(--paper);
+}
+.link {
+  fill: none;
+  stroke: var(--rule);
+  stroke-width: 1.5;
+}
+.link.used {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.link.back {
+  stroke: var(--over);
+  stroke-width: 2.5;
+}
+marker {
+  fill: var(--rule);
+}
+marker.used {
+  fill: var(--ink);
+}
+marker.back {
+  fill: var(--over);
+}
+
+/* Model file */
+
+.file summary {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  cursor: pointer;
+}
+.file summary::before {
+  content: '';
+  align-self: center;
+  border: 0.3125rem solid transparent;
+  border-left-color: currentColor;
+  border-right-width: 0;
+}
+.file[open] summary::before {
+  rotate: 90deg;
+}
+.file > * + * {
+  margin-top: 0.75rem;
+}
+.problems {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.375rem;
+}
+.problems .error {
+  color: var(--over);
+}
+.problems button {
+  padding: 0 0.5rem;
+  font-size: 0.875rem;
+}
+.editor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  height: 24rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  overflow: hidden;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.editor pre,
+.editor textarea {
+  padding: 0.75rem;
+  font-size: inherit;
+  line-height: inherit;
+}
+.editor pre {
+  overflow: hidden;
+  text-align: right;
+  color: var(--soft);
+  background: var(--paper);
+}
+.editor textarea {
+  width: 100%;
+  height: 100%;
+  resize: none;
+  border: 0;
+  color: inherit;
+  background: none;
+}
+.editor textarea:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Notices */
+
+.notice {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  padding-left: 1rem;
+  border-left: 4px solid var(--ink);
+}
+.notice.bad {
+  border-left-color: var(--over);
+}
+progress {
+  width: min(20rem, 100%);
+  accent-color: var(--ink);
+}
+
+footer {
+  margin-top: 2rem;
+  color: var(--soft);
+  font-size: 0.9375rem;
+}
+
+@media (max-width: 56rem) {
+  header {
+    grid-template-columns: 1fr auto;
+  }
+  header p {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  aside {
+    position: static;
+    max-height: none;
+  }
+  /* On a phone the answer comes first, and the full list of choices opens when asked for. */
+  .change {
+    display: block;
+  }
+  .change[aria-expanded='false'] + * {
+    display: none;
+  }
+  .change[aria-expanded='true'] {
+    margin-bottom: 1.25rem;
+  }
+  .answer del {
+    display: block;
+    margin-right: 0;
+  }
+  .mistake {
+    margin-left: 0;
+  }
+}

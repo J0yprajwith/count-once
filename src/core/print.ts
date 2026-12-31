@@ -160,7 +160,10 @@ function call(e: Call, go: (e: Expr) => string): string {
     return isDate(e.args[2]) && !isTimeUnit(unit) ? `CAST(${sql} AS DATE)` : `(${sql})`
   }
   if (name === 'DATEDIFF') {
-    return `date_diff(${sqlString(dateUnit(e.args[0], name).toLowerCase())}, ${go(e.args[1])}, ${go(e.args[2])})`
+    const unit = sqlString(dateUnit(e.args[0], name).toLowerCase())
+    // The spec counts how many Mondays are passed. DuckDB counts whole weeks, unless both ends are Mondays.
+    const [from, to] = e.args.slice(1).map((arg) => (unit === "'week'" ? `date_trunc('week', ${go(arg)})` : go(arg)))
+    return `date_diff(${unit}, ${from}, ${to})`
   }
 
   const args = e.args.map(go)

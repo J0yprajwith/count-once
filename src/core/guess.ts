@@ -5,6 +5,7 @@
 // file says so at the top and a person should read it.
 import { SPEC_VERSION } from './model.ts'
 import { isRegular, written } from './names.ts'
+import { inExpression } from './parser.ts'
 import { sqlName } from './print.ts'
 import { execute, type Database } from './run.ts'
 
@@ -26,6 +27,9 @@ const NUMBER = /^(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|U\w*INT\w*|FLOAT|DOUBL
 // Adding these up means nothing: twelve prices, or three percentages.
 const NOT_A_SUM = /(^|_)(rate|ratio|percent|pct|avg|average|mean|price|age|rating|score|latitude|longitude|lat|lng|lon)(_|$)/i
 const NOT_A_MEASURE = /(^|_)(id|key|code|zip|pin|pincode|postcode|phone|year|month|day|week|quarter|number|no|version|index|rank)(_|$)/i
+
+/** order_id, orderId and "Order ID", but not paid. */
+const isId = (name: string) => /(^|[_ ])id$/i.test(name) || /[a-z]I[dD]$/.test(name)
 
 const singular = (name: string) => name.toLowerCase().replace(/ies$/, 'y').replace(/([^su])s$/, '$1')
 
@@ -111,7 +115,9 @@ async function mostlyFound(db: Database, from: Table, column: Column, to: Table)
 
 function datasetYaml(table: Table): string {
   const fields = table.columns.map((c) => {
-    return `      - {name: ${text(c.name)}, datatype: ${dataType(c.type)}, expression: {sql: ${text(written(c.name))}}}`
+    // Ids are for joining. They stay usable by name, but nobody wants them in a list of choices.
+    const hidden = isId(c.name) ? ', extended_metadata: {hidden: true}' : ''
+    return `      - {name: ${text(c.name)}, datatype: ${dataType(c.type)}, expression: {sql: ${text(inExpression(c.name))}}${hidden}}`
   })
   const taken = new Set(table.columns.map((c) => c.name.toLowerCase()))
   const metric = (name: string, sql: string) => {
@@ -123,7 +129,7 @@ function datasetYaml(table: Table): string {
     ...metric(`${singular(table.name).replace(/\W+/g, '_')}_count`, 'COUNT(*)'),
     ...table.columns
       .filter((c) => NUMBER.test(c.type) && c !== table.key && !NOT_A_MEASURE.test(c.name))
-      .flatMap((c) => (NOT_A_SUM.test(c.name) ? metric(`average_${c.name}`, `AVG(${written(c.name)})`) : metric(`total_${c.name}`, `SUM(${written(c.name)})`))),
+      .flatMap((c) => (NOT_A_SUM.test(c.name) ? metric(`average_${c.name}`, `AVG(${inExpression(c.name)})`) : metric(`total_${c.name}`, `SUM(${inExpression(c.name)})`))),
   ]
   // A table whose own id repeats is worth pointing out: nothing can be joined to it safely.
   const own = singular(table.name)

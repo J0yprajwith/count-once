@@ -9,7 +9,7 @@ import { Refusal, type RefusalCode } from './errors.ts'
 import { functionInfo, isAgg } from './functions.ts'
 import { Graph, type Step } from './graph.ts'
 import { isAggregate, isWindow, looseReference, references, type Dataset, type Field, type Metric, type Model } from './model.ts'
-import { closest, written, type Identifier } from './names.ts'
+import { closest, keyOf, written, type Identifier } from './names.ts'
 import { toSql, Unsupported } from './print.ts'
 import { isCondition, type Entry, type Query } from './query.ts'
 
@@ -166,18 +166,19 @@ export function lookup(parts: Identifier[], model: Model): Field | Metric | unde
 function notFound(parts: Identifier[], model: Model): never {
   const datasets = [...model.datasets.values()]
   const members = (dataset: Dataset) => [...dataset.fields.values(), ...dataset.metrics.values()]
-  const written = nameOf(parts)
-  let near: string | undefined
-  if (parts.length === 1) {
-    // "region" on its own: say which dataset has it.
-    const owner = datasets.find((d) => d.fields.has(parts[0].key) || d.metrics.has(parts[0].key))
-    near = owner ? `${owner.name}.${parts[0].name}` : closest(parts[0].name, [...model.metrics.values()].map((m) => m.name))
-  } else {
-    const dataset = model.datasets.get(parts[0].key)
-    const all = (dataset ? [dataset] : datasets).flatMap((d) => members(d).map((m) => `${d.name}.${m.name}`))
-    near = closest(written, all)
-  }
-  throw new Refusal('E_NAME_NOT_FOUND', `There is no ${written} in ${model.name}.`, near && `Did you mean ${near}?`)
+  const asked = parts.map((p) => (p.key === p.name.toUpperCase() ? p.name : `"${p.name}"`)).join('.')
+  const spelled = (m: Field | Metric) => (m.dataset ? `${written(m.dataset.name)}.${written(m.name)}` : written(m.name))
+  const refuse = (remedy?: string) => new Refusal('E_NAME_NOT_FOUND', `There is no ${asked} in ${model.name}.`, remedy)
+
+  // The same name in quotes, which make capitals count: "region" isn't region.
+  const loosely = lookup(parts.map((p) => ({ ...p, key: keyOf(p.name) })), model)
+  if (loosely) throw refuse(`A name in quotes has to match exactly. Write ${spelled(loosely)}.`)
+  // "region" on its own: say which dataset has it.
+  const owned = parts.length === 1 ? datasets.flatMap(members).find((m) => m.key === parts[0].key) : undefined
+  const dataset = model.datasets.get(parts[0].key)
+  const candidates = parts.length === 1 ? [...model.metrics.values()] : (dataset ? [dataset] : datasets).flatMap(members)
+  const near = owned ? spelled(owned) : closest(asked, candidates.map(spelled))
+  throw refuse(near && `Did you mean ${near}?`)
 }
 
 /** The one dataset whose rows a total in a model metric adds up. */

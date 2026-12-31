@@ -3,7 +3,7 @@
 // It only parses expressions: no SELECT, no subqueries. Which functions exist is not a
 // question of syntax, so that is checked in functions.ts.
 import type { Bound, Call, Expr, Frame, SortItem } from './ast.ts'
-import { quoted, unquoted, type Identifier } from './names.ts'
+import { quoted, unquoted, written, type Identifier } from './names.ts'
 
 export class SyntaxProblem extends Error {
   /** Where in the text the problem is, counted from 0. */
@@ -29,6 +29,9 @@ const RESERVED = new Set(
   `AND AS BETWEEN BY CASE CAST CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP DISTINCT ELSE END EXTRACT FALSE FROM
    ILIKE IN IS LIKE NOT NULL OR ORDER THEN TRUE TRY_CAST WHEN WHERE`.split(/\s+/),
 )
+
+/** A name the way an expression can use it. A reserved word needs quotes, and in quotes the case counts. */
+export const inExpression = (name: string): string => (RESERVED.has(name.toUpperCase()) ? `"${name.toUpperCase()}"` : written(name))
 
 const TOKEN =
   /(?<space>\s+|--[^\r\n]*|\/\*[\s\S]*?\*\/)|(?<number>(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)|(?<string>'(?:[^']|'')*')|(?<quoted>"(?:[^"]|"")+")|(?<word>[\p{L}_][\p{L}\p{Mn}\p{Mc}\p{Nd}_$]*)|(?<symbol><>|!=|<=|>=|\|\||[=<>+\-*/%(),.])/uy
