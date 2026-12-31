@@ -7,17 +7,24 @@ import { parseExpression, SyntaxProblem } from '../src/core/parser.ts'
 import { toSql, Unsupported } from '../src/core/print.ts'
 import { execute, type Value } from '../src/core/run.ts'
 import { openDatabase } from '../src/node-db.ts'
+import { openWasmDatabase } from './wasm-db.ts'
 
+// Every value is checked on the DuckDB for Node and on the one that the page uses.
 let db: Awaited<ReturnType<typeof openDatabase>>
+let page: typeof db
 before(async () => {
   db = await openDatabase()
-  await db.run("CREATE TABLE t AS SELECT * FROM (VALUES (1, 10, 'a', DATE '2026-01-31'), (2, 20, 'b', DATE '2026-03-01'), (3, 30, NULL, NULL), (4, NULL, 'a', DATE '2025-12-29')) AS v(id, n, s, d)")
+  page = await openWasmDatabase()
+  for (const each of [db, page]) await each.run("CREATE TABLE t AS SELECT * FROM (VALUES (1, 10, 'a', DATE '2026-01-31'), (2, 20, 'b', DATE '2026-03-01'), (3, 30, NULL, NULL), (4, NULL, 'a', DATE '2025-12-29')) AS v(id, n, s, d)")
 })
-after(() => db.close())
+after(() => {
+  db.close()
+  page.close()
+})
 
 const sql = (text: string) =>
   toSql(substitute(parseExpression(text), (e) => (e.kind === 'ref' ? { kind: 'sql', text: e.parts[0].name, isDate: e.parts[0].name === 'd' } : undefined)))
-const run = async (text: string, from = '') => (await execute(db, `SELECT ${sql(text)}${from}`)).rows[0][0]
+const run = async (text: string, on: typeof db, from = '') => (await execute(on, `SELECT ${sql(text)}${from}`)).rows[0][0]
 
 const VALUES: Record<string, Value> = {
   // Precedence survives being written out again
@@ -104,7 +111,9 @@ const VALUES: Record<string, Value> = {
   "CASE WHEN FALSE THEN 1 END": null,
 }
 for (const [text, expected] of Object.entries(VALUES)) {
-  test(`${text} is ${JSON.stringify(expected)}`, async () => assert.equal(await run(text), expected))
+  test(`${text} is ${JSON.stringify(expected)}`, async () => {
+    for (const on of [db, page]) assert.equal(await run(text, on), expected)
+  })
 }
 
 const TOTALS: Record<string, Value> = {
@@ -125,9 +134,11 @@ const TOTALS: Record<string, Value> = {
 }
 for (const [text, expected] of Object.entries(TOTALS)) {
   test(`${text} over four rows is ${JSON.stringify(expected)}`, async () => {
-    const got = await run(text, ' FROM t')
-    if (typeof expected === 'number') assert.ok(Math.abs((got as number) - expected) < 1e-9, String(got))
-    else assert.equal(got, expected)
+    for (const on of [db, page]) {
+      const got = await run(text, on, ' FROM t')
+      if (typeof expected === 'number') assert.ok(Math.abs((got as number) - expected) < 1e-9, String(got))
+      else assert.equal(got, expected)
+    }
   })
 }
 
@@ -154,7 +165,7 @@ test('every function in the table runs on DuckDB', async () => {
     const args = Array(arity[0]).fill(arg) as string[]
     if (name === 'IF' || name === 'IFF') args[0] = 'n > 1'
     const call = special[name] ?? `${name}(${args.join(', ')})${role === 'window' ? ' OVER (ORDER BY id)' : ''}`
-    await assert.doesNotReject(execute(db, `SELECT ${sql(call)} FROM t`), call)
+    for (const on of [db, page]) await assert.doesNotReject(execute(on, `SELECT ${sql(call)} FROM t`), call)
   }
 })
 

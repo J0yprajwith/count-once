@@ -9,7 +9,7 @@ import { Refusal } from '../src/core/errors.ts'
 import { loadModel } from '../src/core/model.ts'
 import { makePlan } from '../src/core/plan.ts'
 import { readQueryText } from '../src/core/query.ts'
-import { execute, jsonColumns, toJson } from '../src/core/run.ts'
+import { execute, jsonColumns, toJson, type Database } from '../src/core/run.ts'
 import { planToSql, type SqlOptions } from '../src/core/sql.ts'
 import { openDatabase } from '../src/node-db.ts'
 
@@ -38,7 +38,7 @@ export function officialCases(): OfficialCase[] {
       const script = text.replace(/^#.*$/gm, '')
       const data = /^connect\("(\w+)"\);/m.exec(script)![1]
       const model = /^modelFile\("\w+", "([^"]+)"\);/m.exec(script)![1]
-      const title = /^# \w+\. (.*)$/m.exec(text)?.[1] ?? file
+      const title = /^# [ae]\d\d\. (.*)$/m.exec(text)?.[1] ?? file
       const asks = [...script.matchAll(/^execute(Lower|Json)\("\w+", (\{[\s\S]*?\n\})\);\n((?:> [\s\S]*?)(?=\nexecute|$(?![\s\S])))/gm)].map(
         ([, kind, query, expected]): Ask => ({ as: kind === 'Json' ? 'json' : 'table', query, expected: expected.trim() }),
       )
@@ -49,12 +49,14 @@ export function officialCases(): OfficialCase[] {
 }
 
 /** Says what is wrong with Count Once's answer, or undefined if it is right. */
-export async function check(test: OfficialCase, ask: Ask, options?: SqlOptions): Promise<string | undefined> {
+export async function check(test: OfficialCase, ask: Ask, options?: SqlOptions, on?: Database): Promise<string | undefined> {
   const wantedError = /^> error: (\w+)/.exec(ask.expected)?.[1]
   const { model, problems } = loadModel(readFileSync(join(ROOT, test.model), 'utf8'))
   if (!model) return `the model doesn’t load: ${problems[0].message}`
-  const db = await openDatabase()
+  const own = on ? undefined : await openDatabase()
+  const db = on ?? own!
   try {
+    // Each script drops its schema first, so one database can take them all.
     await db.run(readFileSync(join(ROOT, test.data, `${test.data}.sql`), 'utf8'))
     const plan = makePlan(readQueryText(ask.query), model)
     if (ask.as === 'json') jsonColumns(plan)
@@ -69,7 +71,7 @@ export async function check(test: OfficialCase, ask: Ask, options?: SqlOptions):
     if (!(problem instanceof Refusal)) throw problem
     return problem.code === wantedError ? undefined : `expected ${wantedError ?? 'an answer'}, got ${problem.code}: ${problem.message}`
   } finally {
-    db.close()
+    own?.close()
   }
 }
 

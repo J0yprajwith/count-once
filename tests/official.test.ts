@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { loadModel } from '../src/core/model.ts'
 import { parseExpression, SyntaxProblem } from '../src/core/parser.ts'
 import { check, officialCases } from './ost.ts'
+import { openWasmDatabase } from './wasm-db.ts'
 
 const OFFICIAL = join(import.meta.dirname, '../third_party/apache-ossie')
 const cases = officialCases()
@@ -17,6 +18,12 @@ for (const official of cases) {
     for (const ask of official.asks) assert.equal(await check(official, ask), undefined)
   })
 }
+
+test('all 69 pass on the DuckDB that the page uses too', async () => {
+  const db = await openWasmDatabase()
+  for (const official of cases) for (const ask of official.asks) assert.equal(await check(official, ask, {}, db), undefined, official.name)
+  db.close()
+})
 
 test('the official cases can fail', async () => {
   // Without the safeguard, data that breaks the model's promises gives inflated totals.

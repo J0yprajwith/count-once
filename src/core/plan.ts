@@ -74,7 +74,6 @@ export interface Plan extends Question {
   branches: Branch[]
 }
 
-const nameOf = (parts: Identifier[]) => parts.map((p) => p.name).join('.')
 export const fieldName = (field: Field): string => `${field.dataset.name}.${field.name}`
 export const metricName = (metric: Metric): string => (metric.dataset ? `${metric.dataset.name}.${metric.name}` : metric.name)
 const list = (names: Iterable<string>) => new Intl.ListFormat('en').format([...new Set(names)])

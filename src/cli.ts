@@ -150,7 +150,7 @@ export function brokenText({ kind, dataset, fields, step, repeated, example, exa
 function show(result: Result, broken: Broken[]): void {
   const { answer, ordinary, differences, lost, extra, recounts, question } = result
   const wrong = new Map(differences.map((d) => [`${d.row},${d.column}`, d.ordinary]))
-  const cell = (value: Value) => (value === null ? '-' : typeof value === 'number' ? value.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(value))
+  const cell = (value: Value) => (value === null ? '-' : typeof value !== 'number' ? String(value) : Number.isFinite(value) ? value.toLocaleString('en-US', { maximumFractionDigits: 2 }) : 'divided by zero')
   table(answer!.columns, answer!.rows.map((row, i) => row.map((value, j) => (wrong.has(`${i},${j}`) ? `${cell(value)}  (a join says ${cell(wrong.get(`${i},${j}`)!)})` : cell(value)))))
   console.log()
   if (!ordinary) console.log('There is no ordinary join to compare with.')
