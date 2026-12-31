@@ -1,0 +1,5 @@
+refund_id,order_id,refunded_on,reason,amount
+R1,O1,2026-10-11,damaged,400
+R2,O1,2026-10-19,late,60
+R3,O5,2026-12-02,wrong book,800
+R4,O6,2026-12-21,damaged,650

@@ -1,0 +1,97 @@
+version: 0.3.0.dev0
+name: banyan_books
+description: A bookshop in India that sells online
+
+datasets:
+  - name: customers
+    source: customers
+    primary_key: [customer_id]
+    fields:
+      - {name: customer_id, datatype: String, expression: {sql: customer_id}, extended_metadata: {hidden: true}}
+      - {name: customer, datatype: String, expression: {sql: name}}
+      - {name: city, datatype: String, expression: {sql: city}}
+      - {name: kind, display_name: kind of customer, datatype: String, expression: {sql: kind}}
+    metrics:
+      - {name: customer_count, display_name: customers, datatype: Integer, expression: {sql: COUNT(*)}}
+
+  - name: orders
+    source: orders
+    primary_key: [order_id]
+    fields:
+      - {name: order_id, datatype: String, expression: {sql: order_id}, extended_metadata: {hidden: true}}
+      - {name: customer_id, datatype: String, expression: {sql: customer_id}, extended_metadata: {hidden: true}}
+      - {name: ordered_on, display_name: order date, datatype: Date, expression: {sql: ordered_on}}
+      - {name: delivery_fee, datatype: Integer, expression: {sql: delivery_fee}}
+    metrics:
+      - {name: order_count, display_name: orders, datatype: Integer, expression: {sql: COUNT(*)}}
+      - {name: delivery_fees, display_name: delivery fees, datatype: Integer, expression: {sql: SUM(delivery_fee)}}
+
+  - name: order_lines
+    source: order_lines
+    primary_key: [line_id]
+    fields:
+      - {name: line_id, datatype: String, expression: {sql: line_id}, extended_metadata: {hidden: true}}
+      - {name: order_id, datatype: String, expression: {sql: order_id}, extended_metadata: {hidden: true}}
+      - {name: book_id, datatype: String, expression: {sql: book_id}, extended_metadata: {hidden: true}}
+      - {name: copies, datatype: Integer, expression: {sql: copies}}
+      - {name: amount, datatype: Integer, expression: {sql: copies * price}}
+    metrics:
+      - {name: sales, datatype: Integer, expression: {sql: SUM(amount)}}
+      - {name: books_sold, display_name: books sold, datatype: Integer, expression: {sql: SUM(copies)}}
+
+  - name: books
+    source: books
+    primary_key: [book_id]
+    fields:
+      - {name: book_id, datatype: String, expression: {sql: book_id}, extended_metadata: {hidden: true}}
+      - {name: title, datatype: String, expression: {sql: title}}
+      - {name: genre, datatype: String, expression: {sql: genre}}
+
+  - name: refunds
+    source: refunds
+    primary_key: [refund_id]
+    fields:
+      - {name: refund_id, datatype: String, expression: {sql: refund_id}, extended_metadata: {hidden: true}}
+      - {name: order_id, datatype: String, expression: {sql: order_id}, extended_metadata: {hidden: true}}
+      - {name: refunded_on, display_name: refund date, datatype: Date, expression: {sql: refunded_on}}
+      - {name: reason, display_name: refund reason, datatype: String, expression: {sql: reason}}
+      - {name: amount, datatype: Integer, expression: {sql: amount}}
+    metrics:
+      - {name: refunded, display_name: refunds, datatype: Integer, expression: {sql: SUM(amount)}}
+
+  - name: calls
+    source: support_calls
+    primary_key: [call_id]
+    fields:
+      - {name: call_id, datatype: String, expression: {sql: call_id}, extended_metadata: {hidden: true}}
+      - {name: customer_id, datatype: String, expression: {sql: customer_id}, extended_metadata: {hidden: true}}
+      - {name: minutes, datatype: Integer, expression: {sql: minutes}}
+    metrics:
+      - {name: call_minutes, display_name: minutes on support calls, datatype: Integer, expression: {sql: SUM(minutes)}}
+
+  - name: calendar
+    # A source can be a query instead of a table.
+    source: SELECT CAST(day AS DATE) AS day FROM generate_series(DATE '2026-10-01', DATE '2026-12-31', INTERVAL 1 DAY) AS days(day)
+    primary_key: [day]
+    fields:
+      - {name: day, datatype: Date, expression: {sql: day}, extended_metadata: {hidden: true}}
+      - {name: month, datatype: Integer, expression: {sql: MONTH(day)}, dimension: {is_time: true}}
+
+relationships:
+  - {name: orders_to_customers, from: orders, to: customers, from_columns: [customer_id], to_columns: [customer_id]}
+  - {name: order_lines_to_orders, from: order_lines, to: orders, from_columns: [order_id], to_columns: [order_id]}
+  - {name: order_lines_to_books, from: order_lines, to: books, from_columns: [book_id], to_columns: [book_id]}
+  - {name: refunds_to_orders, from: refunds, to: orders, from_columns: [order_id], to_columns: [order_id]}
+  - {name: calls_to_customers, from: calls, to: customers, from_columns: [customer_id], to_columns: [customer_id]}
+  - {name: orders_to_calendar, from: orders, to: calendar, from_columns: [ordered_on], to_columns: [day]}
+  - {name: refunds_to_calendar, from: refunds, to: calendar, from_columns: [refunded_on], to_columns: [day]}
+
+metrics:
+  - name: sales_per_customer
+    display_name: sales per customer
+    datatype: Float
+    expression: {sql: SUM(order_lines.amount) / COUNT(customers.customer_id)}
+  - name: refund_rate
+    display_name: refunds as % of sales
+    datatype: Float
+    expression: {sql: 100 * AGG(refunds.refunded) / AGG(order_lines.sales)}
