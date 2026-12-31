@@ -24,8 +24,11 @@ export const labelOf = (member: Field | Metric): string => plain(member.label)
 
 export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
 
+/** A value that names something. The year 2026 isn't 2,026, and neither is order 2026. */
+export const asName = (value: Value): string => (typeof value === 'number' ? String(value) : show(value))
+
 /** A group with no value: orders from guests have no city. */
-export const groupName = (value: Value, field: Field): string => (value === null ? `no ${labelOf(field)}` : show(value))
+export const groupName = (value: Value, field: Field): string => (value === null ? `no ${labelOf(field)}` : asName(value))
 
 export interface Headline {
   /** The part before the numbers. */
@@ -41,7 +44,7 @@ export function headline(result: Result): Headline {
     return {
       lead: REFUSALS[refusal.code],
       detail: inflated
-        ? `${refusal.message} An ordinary join answers anyway: its ${inflated.metric} add up to ${show(inflated.ordinary)}, and there are only ${show(inflated.right)}.`
+        ? `${refusal.message} An ordinary join answers anyway: its ${inflated.metric} add up to ${show(inflated.ordinary)}, and the real total is ${show(inflated.right)}.`
         : refusal.message,
     }
   }
@@ -49,6 +52,10 @@ export function headline(result: Result): Headline {
   if (!answer) return { lead: 'The SQL is ready.', detail: 'Add your files and the answer will show up here too.' }
   if (question.measures.length === 0) {
     return { lead: `${plural(answer.rows.length, 'group')}.`, detail: 'Nothing is being added up, so nothing can be counted twice. Pick a total to compare.' }
+  }
+
+  if (recounts.length > 0 && recounts.every((r) => r.total === 0)) {
+    return { lead: 'There is nothing to add up.', detail: question.filter ? 'No rows match the filter. Check the spelling, or try a wider one.' : 'The tables have no rows.' }
   }
 
   const keys = question.dimensions.length
@@ -89,7 +96,7 @@ function reasons(recounts: Result['recounts']): string {
 
 export function brokenPromise({ kind, dataset, fields, step, repeated, example, exampleRows }: Broken): string {
   const names = fields.map((f) => f.name).join(' and ')
-  const found = `${exampleRows} rows have ${names} ${example.map(show).join(', ')}${repeated > 1 ? `, and ${plural(repeated - 1, 'other value')} repeat too` : ''}`
+  const found = `${exampleRows} rows have ${names} ${example.map(asName).join(', ')}${repeated > 1 ? `, and ${plural(repeated - 1, 'other value')} repeat too` : ''}`
   return kind === 'key'
     ? `The model says ${names} is different on every row of ${plain(dataset.name)}, but ${found}.`
     : `The model says a row of ${plain(step!.from.name)} matches one row of ${plain(dataset.name)}, but ${found}.`

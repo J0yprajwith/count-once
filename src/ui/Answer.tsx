@@ -1,6 +1,6 @@
 import type { Recount, Result } from '../core/answer.ts'
 import type { Value } from '../core/run.ts'
-import { capital, groupName, headline, labelOf, plain, plural, show } from './words.ts'
+import { asName, capital, groupName, headline, labelOf, plain, plural, show } from './words.ts'
 
 export function Headline({ result }: { result: Result }) {
   const { lead, right, wrong, detail } = headline(result)
@@ -43,7 +43,7 @@ export function AnswerTable({ result }: { result: Result }) {
   const number = (value: Value) => (value === null ? <span className="none">–</span> : show(value))
   return (
     <section>
-      <div className="scroll">
+      <div className="scroll" role="group" aria-label="The answer as a table" tabIndex={0}>
         <table className={refused ? 'answer refused' : 'answer'}>
           <caption>
             {refused
@@ -77,7 +77,12 @@ export function AnswerTable({ result }: { result: Result }) {
                     </th>
                   ) : (
                     <td key={c} className="number">
-                      {wrong.has(`${r},${c}`) && <del aria-label={`ordinary join: ${show(wrong.get(`${r},${c}`)!)}`}>{number(wrong.get(`${r},${c}`)!)}</del>}
+                      {wrong.has(`${r},${c}`) && (
+                        <del>
+                          <span className="spoken">an ordinary join says </span>
+                          {number(wrong.get(`${r},${c}`)!)}
+                        </del>
+                      )}
                       <span className="value">{number(value)}</span>
                     </td>
                   ),
@@ -86,7 +91,7 @@ export function AnswerTable({ result }: { result: Result }) {
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={keys + question.measures.length}>No rows match. Try a wider filter.</td>
+                <td colSpan={keys + question.measures.length}>No rows</td>
               </tr>
             )}
           </tbody>
@@ -135,7 +140,7 @@ function Pile({ recount }: { recount: Recount }) {
               <span key={n} className="copy" style={{ '--n': n + 1 } as React.CSSProperties} aria-hidden="true" />
             ))}
             <span className="face">
-              <span className="what">{values.map((v, f) => (f === 0 || v !== null ? show(v) : `no ${labelOf(fields[f])}`)).join(' ')}</span>
+              <span className="what">{values.map((v, f) => (v === null && f > 0 ? `no ${labelOf(fields[f])}` : home.primaryKey.includes(fields[f]) ? asName(v) : show(v))).join(' ')}</span>
               <strong>{copies === 0 ? 'left out' : `${copies} times`}</strong>
             </span>
           </li>

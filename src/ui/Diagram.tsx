@@ -56,7 +56,7 @@ export function Diagram({ model, result }: { model: Model; result?: Result }) {
         An arrow goes from many rows to the one row they match.
         {backwards.size > 0 && ' The pink arrows are the ones an ordinary join follows backwards, where one row turns into many.'}
       </p>
-      <div className="scroll">
+      <div className="scroll" role="group" aria-label="Diagram of the tables" tabIndex={0}>
         <svg className="diagram" viewBox={`-2 -2 ${width + 4} ${height + 4}`} width={width + 4} height={height + 4} role="img" aria-label={describe(model)}>
           <defs>
             {['rest', 'used', 'back'].map((kind) => (

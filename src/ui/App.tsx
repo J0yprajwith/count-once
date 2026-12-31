@@ -47,7 +47,7 @@ export function App() {
           <Notices work={work} />
           {model && result && (
             <>
-              {(result.answer || result.refusal || !work.busy) && <Headline result={result} />}
+              {(result.answer || result.refusal || work.missing.length > 0) && <Headline result={result} />}
               <AnswerTable result={result} />
               <Rows recounts={result.recounts} />
               {result.plan && <Working plan={result.plan} recounts={result.recounts} />}
@@ -74,7 +74,7 @@ function Source({ work }: { work: Workspace }) {
   const input = useRef<HTMLInputElement>(null)
   const { sample, starting } = work
   return (
-    <div className="source">
+    <div className="source" role="region" aria-label="Data">
       <p>{sample ? 'You’re looking at a made-up bookshop.' : 'You’re looking at your own files.'}</p>
       <button type="button" disabled={starting} onClick={() => input.current!.click()}>
         {sample ? 'Use your own files' : 'Add files'}
@@ -107,13 +107,15 @@ function Source({ work }: { work: Workspace }) {
 }
 
 function Notices({ work }: { work: Workspace }) {
-  const { failure, starting, progress, problem, missing, checked, sample, busy } = work
+  const { failure, starting, progress, problem, missing, unused, checked, sample, busy } = work
   return (
     <>
       {failure && (
         <div className="notice bad" role="alert">
           <p>The database didn’t start, so there are no answers, only SQL. {failure}</p>
-          <button onClick={work.retry}>Try again</button>
+          <button type="button" onClick={work.retry}>
+            Try again
+          </button>
         </div>
       )}
       {starting && (
@@ -132,6 +134,11 @@ function Notices({ work }: { work: Workspace }) {
           <p>
             The model needs {missing.length === 1 ? 'a file' : 'files'} for {new Intl.ListFormat('en').format(missing)}. Name each one after its table, such as {missing[0].split('.').at(-1)}.csv, and add {missing.length === 1 ? 'it' : 'them'}.
           </p>
+        </div>
+      )}
+      {unused.length > 0 && (
+        <div className="notice">
+          <p>The model doesn’t use {new Intl.ListFormat('en').format(unused)}. To ask about {unused.length === 1 ? 'it' : 'them'}, add {unused.length === 1 ? 'a dataset' : 'datasets'} to the model file.</p>
         </div>
       )}
       {!sample && !missing.length && !busy && work.modelText.startsWith('# Count Once wrote this') && (

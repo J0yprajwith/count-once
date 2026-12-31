@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { explain } from '../core/answer.ts'
-import type { Field, Metric, Model } from '../core/model.ts'
+import { referenceTo, type Field, type Metric, type Model } from '../core/model.ts'
 import { inExpression } from '../core/parser.ts'
 import { EXAMPLES } from '../data/shop.ts'
-import { referenceTo, visibleFields, visibleMetrics, type Asking, type Workspace } from './useWorkspace.ts'
+import { visibleFields, visibleMetrics, type Asking, type Workspace } from './useWorkspace.ts'
 import { capital, labelOf, plain } from './words.ts'
 
 export function Examples({ asking, setAsking }: Pick<Workspace, 'asking' | 'setAsking'>) {
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i])
   return (
-    <div className="picks" role="group" aria-label="Questions to try">
+    <div className="picks" role="region" aria-label="Questions to try">
       {EXAMPLES.map(({ question, metrics, dimensions }) => (
         <button
           key={question}
+          type="button"
           aria-pressed={!asking.filter && same(asking.metrics, metrics) && same(asking.dimensions, dimensions)}
           onClick={() => setAsking({ metrics, dimensions, filter: '' })}
         >

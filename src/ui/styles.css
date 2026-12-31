@@ -208,6 +208,9 @@ legend {
 .chips small {
   opacity: 0.75;
 }
+.chips .unfit small {
+  opacity: 1;
+}
 fieldset input {
   width: 100%;
   padding: 0.5rem 0.625rem;
@@ -222,7 +225,7 @@ fieldset .quiet {
 }
 ::placeholder {
   color: var(--soft);
-  opacity: 0.8;
+  opacity: 1;
 }
 
 /* Result */
@@ -271,6 +274,15 @@ section > * + * {
 
 .scroll {
   overflow-x: auto;
+}
+
+/* For screen readers only */
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 table.answer {

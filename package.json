@@ -14,6 +14,7 @@
     "preview": "vite preview",
     "typecheck": "tsc",
     "test": "node --no-warnings --test \"tests/*.test.ts\"",
+    "test:page": "vite build && node --no-warnings --test tests/page/page.test.ts",
     "official": "node --no-warnings scripts/official.ts",
     "bench": "node --no-warnings scripts/bench.ts",
     "count-once": "node --no-warnings src/cli.ts"
@@ -33,6 +34,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
   }
