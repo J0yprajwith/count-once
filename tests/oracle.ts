@@ -2,7 +2,8 @@
 //
 // It follows the text of the spec with loops over plain arrays: no SQL, no planner, and no
 // code shared with src/core. The random models it makes are deliberately messy, with rows
-// that match nothing, NULL keys, and keys that aren't unique although the model says so.
+// that match nothing, NULL keys, keys of two fields, keys that are text on one side and a number
+// on the other, and keys that aren't unique although the model says so.
 
 export type Cell = string | number | null
 export type Row = Record<string, Cell>
@@ -30,8 +31,8 @@ interface Table {
 interface Link {
   from: number
   to: number
-  key: string
-  toKey: string
+  /** The fields that must be equal, as [from, to]. */
+  keys: [string, string][]
 }
 
 interface Combined {
@@ -76,6 +77,7 @@ const TOTALS: Total[] = [
   { sql: 'NULLIF(COUNT(*), 1)', of: (rows) => (rows.length === 1 ? null : rows.length) },
   { sql: "SUM(v) FILTER (WHERE g = 'a')", of: (rows) => sum(rows.filter((row) => row.g === 'a')) },
   { sql: "COUNT(*) FILTER (WHERE g = 'a')", of: (rows) => rows.filter((row) => row.g === 'a').length },
+  { sql: "COUNT(*) FILTER (WHERE u = 'none')", of: (rows) => rows.filter((row) => row.u === 'none').length },
   { sql: 'SUM(v * 2 - 1)', of: (rows) => (present(rows, 'v').length ? (present(rows, 'v') as number[]).reduce((a, v) => a + v * 2 - 1, 0) : null) },
 ]
 
@@ -85,25 +87,32 @@ export function makeWorld(r: Random): World {
   const links: Link[] = []
   const relationships: string[] = []
 
+  const relate = (from: number, to: number, keys: [string, string][]) => {
+    const [fromKeys, toKeys] = [keys.map(([a]) => a).join(', '), keys.map(([, b]) => b).join(', ')]
+    links.push({ from, to, keys })
+    const style = r()
+    const name = `r${relationships.length}`
+    // The same step can be declared from either end.
+    if (style < 0.6) relationships.push(`  - {name: ${name}, from: t${from}, to: t${to}, from_columns: [${fromKeys}], to_columns: [${toKeys}]}`)
+    else if (style < 0.85) relationships.push(`  - {name: ${name}, from: t${to}, to: t${from}, from_columns: [${toKeys}], to_columns: [${fromKeys}], cardinality: OneToMany}`)
+    else {
+      relationships.push(`  - {name: ${name}, from: t${from}, to: t${to}, from_columns: [${fromKeys}], to_columns: [${toKeys}], cardinality: OneToOne}`)
+      links.push({ from: to, to: from, keys: keys.map(([a, b]) => [b, a]) })
+    }
+  }
   for (let from = 1; from < size; from++) {
     for (let to = 0; to < from; to++) {
       if (r() < 0.45) continue
       const key = `to_t${to}`
-      const toKey = r() < 0.85 ? 'id' : 'code'
-      links.push({ from, to, key, toKey })
-      const style = r()
-      const name = `r${relationships.length}`
-      // The same step can be declared from either end.
-      if (style < 0.6) relationships.push(`  - {name: ${name}, from: t${from}, to: t${to}, from_columns: [${key}], to_columns: [${toKey}]}`)
-      else if (style < 0.85) relationships.push(`  - {name: ${name}, from: t${to}, to: t${from}, from_columns: [${toKey}], to_columns: [${key}], cardinality: OneToMany}`)
-      else {
-        relationships.push(`  - {name: ${name}, from: t${from}, to: t${to}, from_columns: [${key}], to_columns: [${toKey}], cardinality: OneToOne}`)
-        links.push({ from: to, to: from, key: toKey, toKey: key })
-      }
+      relate(from, to, pick<[string, string][]>(r, [[[key, 'id']], [[key, 'id']], [[key, 'code']], [[key, 'label']], [[key, 'label']], [['u', 'u']], [['code', 'code'], [key, 'id']]]))
+      // Two relationships between the same tables are two paths, so neither may be guessed.
+      if (r() < 0.06) relate(from, to, [['code', 'id']])
     }
   }
+  // A table related to itself, such as employees and their managers, adds no path.
+  if (r() < 0.2) relationships.push(`  - {name: self, from: t0, to: t0, from_columns: [code], to_columns: [id]}`)
 
-  for (const [i, table] of tables.entries()) {
+  for (const table of tables) {
     const messy = r() < 0.4
     const count = upTo(r, 7)
     for (let n = 0; n < count; n++) {
@@ -114,10 +123,13 @@ export function makeWorld(r: Random): World {
         v: r() < 0.2 ? null : upTo(r, 9) - 3,
       }
       for (let to = 0; to < size; to++) row[`to_t${to}`] = r() < 0.15 ? null : upTo(r, 6)
+      // Never the same text twice, but 1 and 01 are the same number.
+      row.label = r() < 0.1 ? null : `${n % 2 ? '0' : ''}${n >> 1}`
+      // A field of the model, COALESCE(g, 'none'). It is never NULL, except where there is no row.
+      row.u = row.g ?? 'none'
       table.rows.push(row)
     }
     for (let n = 0; n < 1 + upTo(r, 2); n++) table.metrics.push({ name: `m${n}`, ...pick(r, TOTALS) })
-    void i
   }
 
   const combined: Combined[] = []
@@ -142,11 +154,12 @@ export function makeWorld(r: Random): World {
     )
   }
 
-  const columns = ['id', 'code', 'g', 'v', ...tables.map((_, i) => `to_t${i}`)]
+  const columns = ['id', 'code', 'label', 'g', 'v', ...tables.map((_, i) => `to_t${i}`)]
+  const isText = (column: string) => column === 'g' || column === 'label'
   const literal = (v: Cell) => (v === null ? 'NULL' : typeof v === 'string' ? `'${v}'` : String(v))
   const setup = tables
     .map(({ name, rows }) => {
-      const create = `CREATE TABLE ${name} (${columns.map((c) => `${c} ${c === 'g' ? 'VARCHAR' : 'INTEGER'}`).join(', ')});`
+      const create = `CREATE TABLE ${name} (${columns.map((c) => `${c} ${isText(c) ? 'VARCHAR' : 'INTEGER'}`).join(', ')});`
       return rows.length ? `${create}\nINSERT INTO ${name} VALUES ${rows.map((row) => `(${columns.map((c) => literal(row[c])).join(', ')})`).join(', ')};` : create
     })
     .join('\n')
@@ -159,7 +172,8 @@ export function makeWorld(r: Random): World {
       `    source: ${name}`,
       ...(r() < 0.5 ? ['    primary_key: [id]'] : []),
       '    fields:',
-      ...columns.map((c) => `      - {name: ${c}, datatype: ${c === 'g' ? 'String' : 'Integer'}, expression: {sql: ${c}}}`),
+      ...columns.map((c) => `      - {name: ${c}, datatype: ${isText(c) ? 'String' : 'Integer'}, expression: {sql: ${c}}}`),
+      `      - {name: u, datatype: String, expression: {sql: "COALESCE(g, 'none')"}}`,
       '    metrics:',
       ...metrics.map((m) => `      - {name: ${m.name}, expression: {sql: "${m.sql}"}}`),
     ]),
@@ -179,7 +193,7 @@ export interface Asked {
 
 export function makeQuestion(r: Random, { tables, combined }: World): Asked {
   const any = () => upTo(r, tables.length - 1)
-  const dimensions = Array.from({ length: upTo(r, 2) }, () => ({ table: any(), field: pick(r, ['g', 'code', 'id']) }))
+  const dimensions = Array.from({ length: upTo(r, 2) }, () => ({ table: any(), field: pick(r, ['g', 'code', 'id', 'u']) }))
   const names: string[] = []
   const metrics = Array.from({ length: dimensions.length ? upTo(r, 3) : 1 + upTo(r, 2) }, () => {
     if (r() < 0.3) {
@@ -201,6 +215,8 @@ export function makeQuestion(r: Random, { tables, combined }: World): Asked {
       { sql: `t${table}.g <> 'a'`, keep: (row?: Row) => row != null && row.g !== null && row.g !== 'a' },
       { sql: `t${table}.g IS DISTINCT FROM 'a'`, keep: (row?: Row) => (row?.g ?? null) !== 'a' },
       { sql: `t${table}.g IS NULL OR t${table}.v <= 2`, keep: (row?: Row) => (row?.g ?? null) === null || (row!.v !== null && (row!.v as number) <= 2) },
+      { sql: `t${table}.u = 'none'`, keep: (row?: Row) => row?.u === 'none' },
+      { sql: `t${table}.u <> 'a'`, keep: (row?: Row) => row != null && row.u !== 'a' },
       { sql: `NOT t${table}.v BETWEEN 0 AND 3`, keep: (row?: Row) => row != null && row.v !== null && !((row.v as number) >= 0 && (row.v as number) <= 3) },
     ])
     filter = { table, keep: kind.keep }
@@ -213,6 +229,12 @@ export function makeQuestion(r: Random, { tables, combined }: World): Asked {
     metrics,
     filter,
   }
+}
+
+/** A = b in SQL. Text and a number are compared as numbers. */
+function equal(a: Cell, b: Cell): boolean {
+  if (a === null || b === null) return false
+  return typeof a === typeof b ? a === b : Number(a) === Number(b)
 }
 
 /** Every way to get from one table to another without visiting a table twice. */
@@ -237,7 +259,7 @@ export function solve({ tables, links }: World, { dimensions, metrics, filter }:
     if (homes.length === 0) return 'E_NO_ANCHOR'
   }
   if (filter?.table !== undefined) {
-    const blocked = metrics.length ? !metrics.every((m) => metricReaches(m, filter.table!)) : !homes.some((home) => reaches(home, filter.table!))
+    const blocked = metrics.length ? !metrics.every((m) => metricReaches(m, filter.table!)) : homes.length === 1 && !reaches(homes[0], filter.table)
     if (blocked) return 'E_UNSUPPORTED_FILTER_PATH'
   }
   const wanted = [...dimensions.map((d) => d.table), ...(filter?.table !== undefined ? [filter.table] : [])]
@@ -254,8 +276,8 @@ export function solve({ tables, links }: World, { dimensions, metrics, filter }:
       let joined: (Row | undefined)[][] = [Object.assign([], { [home]: homeRow })]
       for (const link of tree) {
         joined = joined.flatMap((at) => {
-          const value = at[link.from]?.[link.key] ?? null
-          const matches = value === null ? [] : tables[link.to].rows.filter((row) => row[link.toKey] === value)
+          const from = at[link.from]
+          const matches = tables[link.to].rows.filter((row) => link.keys.every(([a, b]) => equal(from?.[a] ?? null, row[b])))
           return (matches.length ? matches : [undefined]).map((match) => Object.assign([...at], { [link.to]: match }))
         })
       }

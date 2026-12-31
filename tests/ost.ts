@@ -64,7 +64,7 @@ export async function check(test: OfficialCase, ask: Ask, options?: SqlOptions, 
     if (wantedError) return `expected ${wantedError}, got an answer`
     const [got, wanted] =
       ask.as === 'json'
-        ? [comparableJson(toJson(plan, answer.rows)), comparableJson(JSON.parse(between(ask.expected)))]
+        ? [comparableJson(toJson(plan, answer)), comparableJson(JSON.parse(between(ask.expected)))]
         : [comparable([answer.columns, ...answer.rows]), comparable(readTable(ask.expected))]
     return got === wanted ? undefined : `expected\n${wanted}\ngot\n${got}`
   } catch (problem) {

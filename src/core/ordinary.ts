@@ -6,9 +6,9 @@
 import { substitute, type Expr } from './ast.ts'
 import type { Step } from './graph.ts'
 import { isAggregate, type Dataset, type Field } from './model.ts'
-import { outputNames, ROW, sourceSql, Aliases } from './sql.ts'
+import { addedColumns, Aliases, outputNames, sourceSql } from './sql.ts'
 import type { Component, Plan, Question } from './plan.ts'
-import { sqlName, toSql, Unsupported } from './print.ts'
+import { indent, sqlName, toSql, Unsupported } from './print.ts'
 
 export interface OrdinaryJoin {
   root: Dataset
@@ -41,7 +41,7 @@ export function ordinarySql(question: Question): string | undefined {
   const join = ordinaryJoin(question)
   if (!join) return undefined
   try {
-    const aliases = new Aliases()
+    const aliases = new Aliases(join.root, addedColumns(question, join.steps))
     const names = outputNames(question)
     const total = (component: Component): Expr => {
       const key = component.home === join.root ? undefined : keyField(component.home, join)
@@ -69,7 +69,7 @@ export function ordinarySql(question: Question): string | undefined {
 
 function tail(question: Question, steps: Step[], aliases: Aliases): string[] {
   const filter = aliases.filter(question)
-  return [...steps.map((step) => aliases.join(step)), ...(filter ? [`WHERE ${filter}`] : [])]
+  return [...aliases.joins(steps), ...(filter ? [`WHERE ${filter}`] : [])]
 }
 
 /** A field that is there on every real row, for counting rows without counting the gaps a LEFT JOIN leaves. */
@@ -87,40 +87,42 @@ export function copiesSql(question: Question, home: Dataset, show: Field[], plan
   const join = ordinaryJoin(question)
   if (!join || ![join.root, ...join.steps.map((s) => s.to)].includes(home)) return undefined
   try {
+    const steps = plan?.branches.find((b) => b.home === home)?.steps ?? []
+    const added = addedColumns(question, [...join.steps, ...steps], show)
     // The numbered rows are read twice, and must have the same numbers both times.
-    const numbered = `numbered AS MATERIALIZED (\n  SELECT *, row_number() OVER () AS ${ROW} FROM ${sourceSql(home).replaceAll('\n', '\n  ')}\n)`
+    const numbered = `numbered AS MATERIALIZED (\n  SELECT row_number() OVER () AS ${added.row}, * FROM ${indent(sourceSql(home))}\n)`
     const table = (dataset: Dataset) => (dataset === home ? 'numbered' : sourceSql(dataset))
 
-    const right = new Aliases()
-    const steps = plan?.branches.find((b) => b.home === home)?.steps ?? []
+    const right = new Aliases(home, added)
     const filterApplies = question.filter && (!question.filter.dataset || question.filter.dataset === home || steps.some((s) => s.to === question.filter!.dataset))
+    const rightFilter = filterApplies ? [`WHERE ${right.filter(question)}`] : []
     const wanted = [
-      `SELECT DISTINCT ${right.of(home)}.${ROW}`,
+      `SELECT DISTINCT ${right.of(home)}.${added.row}`,
       `FROM numbered AS ${right.of(home)}`,
-      ...steps.map((step) => right.join(step)),
-      ...(filterApplies ? [`WHERE ${right.filter(question)}`] : []),
-    ].join('\n  ')
+      ...right.joins(steps),
+      ...rightFilter,
+    ].join('\n')
 
-    const hand = new Aliases()
-    const row = `${hand.of(home)}.${ROW}`
+    const hand = new Aliases(join.root, added)
+    const row = `${hand.of(home)}.${added.row}`
     const filter = hand.filter(question)
     const joined = [
       `SELECT ${row}, COUNT(*) AS copies`,
       `FROM ${table(join.root)} AS ${hand.of(join.root)}`,
-      ...join.steps.map((step) => hand.join(step, table(step.to))),
+      ...hand.joins(join.steps, table),
       `WHERE ${row} IS NOT NULL${filter ? ` AND (${filter})` : ''}`,
       'GROUP BY 1',
-    ].join('\n  ')
+    ].join('\n')
 
-    const last = new Aliases()
+    const last = new Aliases(home)
     const values = show.map((field, i) => `${toSql(last.field(field))} AS v${i + 1}`)
     return [
-      `WITH ${numbered},\nwanted AS (\n  ${wanted}\n),\njoined AS (\n  ${joined}\n)`,
+      `WITH ${numbered},\nwanted AS (\n  ${indent(wanted)}\n),\njoined AS (\n  ${indent(joined)}\n)`,
       `SELECT\n  ${['COALESCE(joined.copies, 0) AS copies', ...values].join(',\n  ')}`,
       `FROM numbered AS ${last.of(home)}`,
-      `JOIN wanted ON wanted.${ROW} = ${last.of(home)}.${ROW}`,
-      `LEFT JOIN joined ON joined.${ROW} = ${last.of(home)}.${ROW}`,
-      `ORDER BY ${last.of(home)}.${ROW}`,
+      `JOIN wanted ON wanted.${added.row} = ${last.of(home)}.${added.row}`,
+      `LEFT JOIN joined ON joined.${added.row} = ${last.of(home)}.${added.row}`,
+      `ORDER BY ${last.of(home)}.${added.row}`,
     ].join('\n')
   } catch (problem) {
     if (problem instanceof Unsupported) return undefined

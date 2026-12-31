@@ -1,6 +1,6 @@
 // Writes an expression as DuckDB SQL.
-import type { Bound, Call, Expr, SortItem } from './ast.ts'
-import { CAST_TYPES, DATE_PARTS, DATE_UNITS, functionInfo } from './functions.ts'
+import { isDatePartWord, type Bound, type Call, type Expr, type SortItem } from './ast.ts'
+import { ANSWERS_NULL, CAST_TYPES, DATE_PARTS, DATE_UNITS, functionInfo } from './functions.ts'
 
 /** Something the spec allows (or doesn't mention) that this tool can't write as SQL. */
 export class Unsupported extends Error {}
@@ -12,8 +12,8 @@ const RESERVED = new Set(
    into lambda lateral leading limit not null offset on only or order pivot pivot_longer pivot_wider placing primary
    qualify references returning select show some summarize symmetric table then to trailing true union unique unpivot
    using variadic when where window with
-   anti asof authorization binary collation concurrently cross freeze full generated glob ilike inner is isnull join
-   left like map natural notnull outer overlaps positional right semi similar struct tablesample try_cast verbose`.split(/\s+/),
+   anti asof at authorization binary by collation concurrently cross freeze full generated glob ilike inner is isnull join
+   left like map natural notnull outer overlaps positional right semi similar struct tablesample try_cast unpack verbose`.split(/\s+/),
 )
 
 /** A name in DuckDB, in quotes only if it needs them. */
@@ -22,6 +22,12 @@ export function sqlName(name: string): string {
 }
 
 export const sqlString = (text: string): string => `'${text.replaceAll("'", "''")}'`
+
+// Text, names and comments, as DuckDB reads them. Nothing inside them may change.
+const QUOTED = /\b[eE]'(?:[^'\\]|\\[\s\S]|'')*'|'[^']*'|"[^"]*"|(\$\w*\$)[\s\S]*?\1|--[^\n]*|\/\*[\s\S]*?\*\/|\n/g
+
+/** Moves SQL to the right. A line break inside quotes stays as it is: "Net\nSales" is a column name in many a spreadsheet. */
+export const indent = (sql: string, by = '  '): string => sql.replace(QUOTED, (found) => (found === '\n' ? `\n${by}` : found))
 
 // How tightly each kind of expression binds. A looser one inside a tighter one needs parentheses.
 const OR = 1
@@ -209,10 +215,45 @@ function datePart(part: string, of: string): string {
   return `date_part(${sqlString(DATE_PARTS[part])}, ${of})`
 }
 
+/**
+ * Is this certainly NULL where every column it reads is NULL? Most expressions are. COALESCE(city, 'unknown')
+ * and CASE … ELSE aren't, so they need care where a join found no row (`Aliases.field` in sql.ts).
+ */
+export function isNullWithoutRow(e: Expr): boolean {
+  const go = isNullWithoutRow
+  switch (e.kind) {
+    case 'ref':
+    case 'null':
+      return true
+    case 'unary':
+    case 'cast':
+    case 'extract':
+    case 'not':
+    case 'in':
+    case 'between':
+      return go(e.of)
+    case 'binary':
+    case 'compare':
+    case 'like':
+      return go(e.left) || go(e.right)
+    case 'position':
+      return go(e.needle) || go(e.hay)
+    case 'and':
+    case 'or':
+      return go(e.left) && go(e.right)
+    case 'call': {
+      const args = isDatePartWord(e) ? e.args.slice(1) : e.args
+      return functionInfo(e.name)?.role === 'scalar' && !ANSWERS_NULL.has(e.name.toUpperCase()) && args.some(go)
+    }
+    default:
+      return false
+  }
+}
+
 const isTimeUnit = (unit: string) => ['HOUR', 'MINUTE', 'SECOND'].includes(unit)
 
 /** Is this certainly a DATE, with no time of day? */
-function isDate(e: Expr): boolean {
+export function isDate(e: Expr): boolean {
   if (e.kind === 'sql') return !!e.isDate
   if (e.kind === 'typed') return e.type === 'DATE'
   if (e.kind === 'cast') return e.type === 'DATE'

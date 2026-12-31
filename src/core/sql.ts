@@ -3,11 +3,8 @@ import { substitute, type Expr } from './ast.ts'
 import { stepId, type Step } from './graph.ts'
 import { references, type Dataset, type Field } from './model.ts'
 import { FreshNames } from './names.ts'
-import { emptyValue, target, type Branch, type Component, type Plan, type Question } from './plan.ts'
-import { sqlName, toSql } from './print.ts'
-
-/** A column added to a dataset to tell its rows apart. */
-export const ROW = 'count_once_row'
+import { emptyValue, fieldName, target, type Branch, type Component, type Plan, type Question } from './plan.ts'
+import { indent, isDate, isNullWithoutRow, sqlName, toSql, Unsupported } from './print.ts'
 
 export interface SqlOptions {
   /**
@@ -17,12 +14,37 @@ export interface SqlOptions {
   proven?: ReadonlySet<string>
 }
 
-const indent = (text: string, by = '  ') => text.replaceAll('\n', `\n${by}`)
+/** Two columns that Count Once adds to tables: a number to tell rows apart, and a mark that a join found a row. */
+export interface Added {
+  row: string
+  found: string
+}
+
+/**
+ * Names for the added columns that no expression in the question reads. The source may still have
+ * a column by that name. It does no harm, because the added one goes first and DuckDB takes the first.
+ */
+export function addedColumns({ dimensions, measures, filter }: Question, steps: Step[], show: Field[] = []): Added {
+  const fields = [...dimensions.map((d) => d.field), ...steps.flatMap((s) => s.pairs.flat()), ...show]
+  if (filter) fields.push(...references(filter.expr).map((ref) => filter.dataset!.fields.get(ref.parts[1].key)!))
+  const names = new FreshNames([...columnsOf(fields), ...columnsRead(measures.flatMap((m) => m.components))])
+  return { row: names.take('count_once_row'), found: names.take('count_once_found') }
+}
 
 /** Gives each dataset its name in the query, and turns the model's fields into columns. */
 export class Aliases {
   private fresh = new FreshNames()
   private names = new Map<Dataset, string>()
+  private root: Dataset
+  private added?: Added
+  /** Joined datasets whose rows need a mark. */
+  private marked = new Set<Dataset>()
+
+  /** `root` is the dataset after FROM. Every other one is joined to it, so it may have no row. */
+  constructor(root: Dataset, added?: Added) {
+    this.root = root
+    this.added = added
+  }
 
   of(dataset: Dataset): string {
     let name = this.names.get(dataset)
@@ -34,12 +56,27 @@ export class Aliases {
     return `${this.of(dataset)}.${sqlName(column)}`
   }
 
-  /** A field, as an expression over the columns of its source. */
+  /**
+   * A field, as an expression over the columns of its source.
+   *
+   * Where a join found no row, a field is NULL (section 3.4 of the spec). An order without a
+   * customer isn't an order from an 'unknown' city, even if the model has COALESCE(city, 'unknown').
+   */
   field(field: Field): Expr {
-    const expr = substitute(field.expr!, (e) =>
+    const expr = this.expression(field)
+    if (field.dataset === this.root || isNullWithoutRow(field.expr!)) return expr
+    this.marked.add(field.dataset)
+    return { kind: 'case', whens: [{ when: { kind: 'sql', text: this.column(field.dataset, this.added!.found) }, then: expr }] }
+  }
+
+  private expression(field: Field): Expr {
+    if (!field.expr) throw new Unsupported(`${fieldName(field)} is only written for specific vendors`)
+    const expr = substitute(field.expr, (e) =>
       e.kind === 'ref' ? { kind: 'sql', text: this.column(field.dataset, e.parts[0].name) } : undefined,
     )
-    return expr.kind === 'sql' && field.datatype === 'Date' ? { ...expr, isDate: true } : expr
+    if (field.datatype !== 'Date' || isDate(expr)) return expr
+    // DuckDB turns a date plus a month into a timestamp, and the model says that this is a date.
+    return expr.kind === 'sql' ? { ...expr, isDate: true } : { kind: 'cast', safe: false, of: expr, type: 'DATE', args: [] }
   }
 
   component(component: Component): Expr {
@@ -55,9 +92,15 @@ export class Aliases {
     return toSql(substitute(filter.expr, (e) => (e.kind === 'ref' ? this.field(filter.dataset!.fields.get(e.parts[1].key)!) : undefined)))
   }
 
-  join(step: Step, table = sourceSql(step.to)): string {
-    const on = step.pairs.map(([from, to]) => toSql({ kind: 'compare', op: '=', left: this.field(from), right: this.field(to) }))
-    return `LEFT JOIN ${table} AS ${this.of(step.to)}\n  ON ${on.join('\n  AND ')}`
+  /** The joins, in order. Ask for them last: which tables need a mark depends on the fields that were written before. */
+  joins(steps: Step[], table: (dataset: Dataset) => string = sourceSql): string[] {
+    const conditions = steps.map(({ pairs }) =>
+      pairs.map(([from, to]) => toSql({ kind: 'compare', op: '=', left: this.field(from), right: this.expression(to) })).join('\n  AND '),
+    )
+    return steps.map(({ to }, i) => {
+      const source = this.marked.has(to) ? `(SELECT TRUE AS ${this.added!.found}, * FROM ${table(to)})` : table(to)
+      return `LEFT JOIN ${source} AS ${this.of(to)}\n  ON ${conditions[i]}`
+    })
   }
 }
 
@@ -67,6 +110,9 @@ export function sourceSql({ source }: Dataset): string {
   return source.kind === 'table' ? source.parts.map(sqlName).join('.') : `(\n  ${indent(source.sql.replace(/;\s*$/, ''))}\n)`
 }
 
+/** The columns of the source that fields are written with. */
+const columnsOf = (fields: Field[]): string[] => fields.flatMap((field) => (field.expr ? references(field.expr).map((ref) => ref.parts[0].name) : []))
+
 /** Columns of the home dataset that a branch's totals read. */
 function columnsRead(components: Component[]): string[] {
   const columns = new Map<string, string>()
@@ -75,7 +121,7 @@ function columnsRead(components: Component[]): string[] {
     for (const ref of references(component.expr)) {
       const to = target(component, ref)
       if ('column' in to) add(to.column)
-      else for (const column of references(to.expr!)) add(column.parts[0].name)
+      else columnsOf([to]).forEach(add)
     }
   }
   return [...columns.values()]
@@ -87,12 +133,12 @@ interface Written {
   aliases: Aliases
 }
 
-function writeBranch(plan: Plan, branch: Branch, keys: string[], options: SqlOptions): Written {
-  const aliases = new Aliases()
+function writeBranch(plan: Plan, branch: Branch, keys: string[], added: Added, options: SqlOptions): Written {
+  const aliases = new Aliases(branch.home, added)
   const home = aliases.of(branch.home)
   const dimensions = plan.dimensions.map(({ field }, i) => `${toSql(aliases.field(field))} AS ${sqlName(keys[i])}`)
-  const joins = branch.steps.map((step) => aliases.join(step))
   const filter = aliases.filter(plan)
+  const joins = aliases.joins(branch.steps)
   const where = filter ? [`WHERE ${filter}`] : []
   // Grouping by position, because GROUP BY ALL returns a row over no rows when every dimension is a constant.
   const groupBy = keys.length ? [`GROUP BY ${keys.map((_, i) => i + 1).join(', ')}`] : []
@@ -107,8 +153,8 @@ function writeBranch(plan: Plan, branch: Branch, keys: string[], options: SqlOpt
   // of the home dataset first and keep one of each per group, whatever the joins do.
   const read = columnsRead(branch.components).map((column) => aliases.column(branch.home, column))
   const inner = [
-    `SELECT DISTINCT\n  ${indent([...dimensions, `${home}.${ROW}`, ...read].join(',\n'))}`,
-    `FROM (SELECT *, row_number() OVER () AS ${ROW} FROM ${indent(sourceSql(branch.home))}) AS ${home}`,
+    `SELECT DISTINCT\n  ${indent([...dimensions, `${home}.${added.row}`, ...read].join(',\n'))}`,
+    `FROM (SELECT row_number() OVER () AS ${added.row}, * FROM ${sourceSql(branch.home)}) AS ${home}`,
     ...joins,
     ...where,
   ].join('\n')
@@ -131,11 +177,12 @@ export function planToSql(plan: Plan, options: SqlOptions = {}): string {
   const metricNames = names.slice(dimensions.length)
 
   // Inside the query, every key and total needs a name that isn't also a column it reads.
-  const inside = new FreshNames([ROW, 'present', ...branches.flatMap((b) => columnsRead(b.components))])
+  const added = addedColumns(plan, branches.flatMap((b) => b.steps))
+  const inside = new FreshNames([added.row, 'present', ...branches.flatMap((b) => columnsRead(b.components))])
   const keys = dimensions.map(({ field }) => inside.take(field.name))
 
   if (branches.length === 1) {
-    const { select, aliases } = writeBranch(plan, branches[0], keys, options)
+    const { select, aliases } = writeBranch(plan, branches[0], keys, added, options)
     const columns = measures.map((m, i) => `${toSql(m.combine((c) => aliases.component(c)))} AS ${sqlName(metricNames[i])}`)
     const sql = select(columns)
     // The names of the keys may have been changed to keep them apart. Put the right ones back.
@@ -153,7 +200,7 @@ export function planToSql(plan: Plan, options: SqlOptions = {}): string {
 
   const values = new Map<Component, Expr>()
   const parts = named.map(({ branch, name }) => {
-    const { select, aliases } = writeBranch(plan, branch, keys, options)
+    const { select, aliases } = writeBranch(plan, branch, keys, added, options)
     const columns = branch.components.map((c) => `${toSql(aliases.component(c))} AS ${sqlName(columnOf.get(c)!)}`)
     let marksPresence = false
     for (const c of branch.components) {

@@ -14,13 +14,20 @@ export interface Step {
 }
 
 /** Names the claim a step relies on: "each row of `from` matches at most one row of `to`". */
-export const stepId = (step: Step): string => `${step.relationship.name}/${step.to.name}`
+export const stepId = (step: Step): string => JSON.stringify([step.relationship.name, step.to.name])
 
 function stepOf(relationship: Relationship, forwards: boolean): Step {
   const { from, to, fromFields, toFields } = relationship
   return forwards
     ? { relationship, from, to, pairs: fromFields.map((f, i) => [f, toFields[i]]) }
     : { relationship, from: to, to: from, pairs: toFields.map((f, i) => [f, fromFields[i]]) }
+}
+
+/** Goes back from a dataset, step by step, to where a search started. */
+function stepsTo(dataset: Dataset, cameBy: Map<Dataset, Step | undefined>): Step[] {
+  const steps: Step[] = []
+  for (let step = cameBy.get(dataset); step; step = cameBy.get(step.from)) steps.unshift(step)
+  return steps
 }
 
 export class Graph {
@@ -60,24 +67,31 @@ export class Graph {
     return seen
   }
 
-  /** The paths between two datasets. Stops at two, since a second one is already too many. */
+  /** The path between two datasets, or two of them if there are more: a second one is already too many. */
   paths(from: Dataset, to: Dataset): Step[][] {
-    if (from === to) return [[]]
-    const found: Step[][] = []
-    const visited = new Set([from])
-    const go = (at: Dataset, path: Step[]) => {
-      for (const step of this.steps.get(at)!) {
-        if (found.length === 2) return
-        if (step.to === to) found.push([...path, step])
-        else if (!visited.has(step.to) && this.reachable(step.to).has(to)) {
-          visited.add(step.to)
-          go(step.to, [...path, step])
-          visited.delete(step.to)
-        }
-      }
+    const first = this.path(from, to)
+    if (!first) return []
+    // Any other path misses at least one step of this one. Following every path instead
+    // could take years, if a model connects a dozen tables to each other.
+    for (const missing of first) {
+      const second = this.path(from, to, missing)
+      if (second) return [first, second]
     }
-    go(from, [])
-    return found
+    return [first]
+  }
+
+  /** The first path found, following steps in the order of the model. */
+  private path(from: Dataset, to: Dataset, without?: Step): Step[] | undefined {
+    const cameBy = new Map<Dataset, Step | undefined>()
+    const waiting: { dataset: Dataset; by?: Step }[] = [{ dataset: from }]
+    while (waiting.length) {
+      const { dataset, by } = waiting.pop()!
+      if (cameBy.has(dataset)) continue
+      cameBy.set(dataset, by)
+      if (dataset === to) return stepsTo(to, cameBy)
+      for (const step of this.steps.get(dataset)!.toReversed()) if (step !== without) waiting.push({ dataset: step.to, by: step })
+    }
+    return undefined
   }
 
   /**
@@ -100,9 +114,7 @@ export class Graph {
     const tree = new Set<Step>()
     for (const target of targets) {
       if (!cameBy.has(target)) return undefined
-      const path: Step[] = []
-      for (let step = cameBy.get(target); step; step = cameBy.get(step.from)) path.unshift(step)
-      for (const step of path) tree.add(step)
+      for (const step of stepsTo(target, cameBy)) tree.add(step)
     }
     return [...tree]
   }

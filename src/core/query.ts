@@ -5,7 +5,7 @@ import { Refusal } from './errors.ts'
 import { functionInfo, isMetricCall } from './functions.ts'
 import { find } from './ast.ts'
 import { splitReference, type Identifier } from './names.ts'
-import { parseExpression, SyntaxProblem } from './parser.ts'
+import { explainSyntax, parseExpression, SyntaxProblem } from './parser.ts'
 
 /** What a person or a program sends: checked by `readQuery`, so it is not trusted before that. */
 export interface QueryInput {
@@ -90,7 +90,7 @@ function filter(text: unknown): { text: string; expr: Expr } {
     expr = parseExpression(text)
   } catch (problem) {
     if (!(problem instanceof SyntaxProblem)) throw problem
-    throw invalid(`The filter doesn’t parse: ${problem.message}, at character ${problem.at + 1} of ${text}`)
+    throw invalid(`The filter doesn’t parse: ${explainSyntax(problem, text)}`)
   }
   if (isCondition(expr) === false) {
     throw invalid(`The filter isn’t a yes-or-no question: ${text}`, 'Compare it with something, as in orders.amount > 100.')

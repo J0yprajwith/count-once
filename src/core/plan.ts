@@ -8,7 +8,7 @@ import { find, substitute, walk, type Call, type Expr } from './ast.ts'
 import { Refusal, type RefusalCode } from './errors.ts'
 import { functionInfo, isAgg } from './functions.ts'
 import { Graph, type Step } from './graph.ts'
-import { isAggregate, isWindow, looseReference, references, type Dataset, type Field, type Metric, type Model } from './model.ts'
+import { isAggregate, isWindow, looseReference, references, referenceTo, type Dataset, type Field, type Metric, type Model } from './model.ts'
 import { closest, keyOf, written, type Identifier } from './names.ts'
 import { toSql, Unsupported } from './print.ts'
 import { isCondition, type Entry, type Query } from './query.ts'
@@ -166,17 +166,16 @@ function notFound(parts: Identifier[], model: Model): never {
   const datasets = [...model.datasets.values()]
   const members = (dataset: Dataset) => [...dataset.fields.values(), ...dataset.metrics.values()]
   const asked = parts.map((p) => (p.key === p.name.toUpperCase() ? p.name : `"${p.name}"`)).join('.')
-  const spelled = (m: Field | Metric) => (m.dataset ? `${written(m.dataset.name)}.${written(m.name)}` : written(m.name))
   const refuse = (remedy?: string) => new Refusal('E_NAME_NOT_FOUND', `There is no ${asked} in ${model.name}.`, remedy)
 
   // The same name in quotes, which make capitals count: "region" isn't region.
   const loosely = lookup(parts.map((p) => ({ ...p, key: keyOf(p.name) })), model)
-  if (loosely) throw refuse(`A name in quotes has to match exactly. Write ${spelled(loosely)}.`)
+  if (loosely) throw refuse(`A name in quotes has to match exactly. Write ${referenceTo(loosely)}.`)
   // "region" on its own: say which dataset has it.
   const owned = parts.length === 1 ? datasets.flatMap(members).find((m) => m.key === parts[0].key) : undefined
   const dataset = model.datasets.get(parts[0].key)
   const candidates = parts.length === 1 ? [...model.metrics.values()] : (dataset ? [dataset] : datasets).flatMap(members)
-  const near = owned ? spelled(owned) : closest(asked, candidates.map(spelled))
+  const near = owned ? referenceTo(owned) : closest(asked, candidates.map(referenceTo))
   throw refuse(near && `Did you mean ${near}?`)
 }
 
@@ -199,7 +198,7 @@ function homeOf(call: Call, metric: Metric, model: Model): Dataset {
 function measure(entry: Entry, metric: Metric, model: Model, known: Map<string, Component>): Measure {
   /** Asking twice for the same total only works it out once. */
   const component = (home: Dataset, scope: Component['scope'], name: string, text: string, expr: Expr): Component => {
-    const id = [home.key, scope, text].join('\n')
+    const id = JSON.stringify([home.key, scope, text])
     let found = known.get(id)
     if (!found) known.set(id, (found = { home, name, text, expr, scope }))
     return found
@@ -282,9 +281,12 @@ export function planQuestion(question: Question): Plan {
     if (stuck) {
       throw refuse('E_UNSUPPORTED_FILTER_PATH', `The filter looks at ${wanted.name}, and ${metricName(stuck.metric)} can’t be connected to it: ${filter.text}`, `Leave out ${metricName(stuck.metric)}, or filter on something they share.`)
     }
-    if (measures.length === 0 && !starts.some((start) => graph.reachable(start).has(wanted))) {
+    if (measures.length === 0 && starts.length === 1 && !graph.reachable(starts[0]).has(wanted)) {
       throw refuse('E_UNSUPPORTED_FILTER_PATH', `The filter looks at ${wanted.name}, and ${starts[0].name} can’t be connected to it: ${filter.text}`)
     }
+  }
+  if (measures.length === 0 && starts.length > 1) {
+    throw refuse('E_AMBIGUOUS_PATH', `The rows could come from ${list(starts.map((d) => d.name))}, and they may differ.`, 'Add a total to say which rows you mean.')
   }
 
   const targets = [...new Set([...dimensions.map((d) => d.field.dataset), ...(filter?.dataset ? [filter.dataset] : [])])]
@@ -301,9 +303,6 @@ export function planQuestion(question: Question): Plan {
     }
     return { home, steps: [...steps], components: [...new Set(measures.flatMap((m) => m.components))].filter((c) => c.home === home) }
   })
-  if (measures.length === 0 && starts.length > 1) {
-    throw refuse('E_AMBIGUOUS_PATH', `The rows could come from ${list(starts.map((d) => d.name))}, and they may differ.`, 'Add a total to say which rows you mean.')
-  }
 
   const plan = { ...question, branches }
   checkSupported(plan)

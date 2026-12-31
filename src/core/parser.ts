@@ -2,7 +2,7 @@
 //
 // It only parses expressions: no SELECT, no subqueries. Which functions exist is not a
 // question of syntax, so that is checked in functions.ts.
-import type { Bound, Call, Expr, Frame, SortItem } from './ast.ts'
+import { children, type Bound, type Call, type Expr, type Frame, type SortItem } from './ast.ts'
 import { quoted, unquoted, written, type Identifier } from './names.ts'
 
 export class SyntaxProblem extends Error {
@@ -59,15 +59,29 @@ function tokenize(text: string): Token[] {
   return tokens
 }
 
+/** DuckDB stops at 1,000 levels too. Without a limit here, a longer chain of ORs or minus signs would crash whatever reads the tree next. */
+const DEEPEST = 1000
+
+/** What is wrong with an expression and where, with enough of the text to find it again. */
+export const explainSyntax = ({ message, at }: SyntaxProblem, text: string): string =>
+  `${message}, at character ${at + 1} of ${text.length > 200 ? `${text.slice(0, 200)}…` : text}`
+
 export function parseExpression(text: string): Expr {
-  const parser = new Parser(tokenize(text))
-  return parser.whole()
+  const whole = new Parser(tokenize(text)).whole()
+  let level = [whole]
+  for (let depth = 0; level.length; depth++) {
+    if (depth === DEEPEST) throw new SyntaxProblem('this expression has too many parts inside each other', 0)
+    level = level.flatMap(children)
+  }
+  return whole
 }
 
 class Parser {
   private tokens: Token[]
   private i = 0
   private depth = 0
+  /** Where POSITION turned out to be an ordinary function, so that it isn't tried again. */
+  private notPosition = new Set<number>()
 
   constructor(tokens: Token[]) {
     this.tokens = tokens
@@ -122,12 +136,16 @@ class Parser {
   // Yes-or-no expressions: OR, then AND, then NOT, then a single condition
 
   private expr(): Expr {
-    // Deeply nested input would otherwise overflow the stack instead of failing politely.
-    if (++this.depth > 200) throw new SyntaxProblem('this expression is nested too deeply', this.now.at)
+    this.deeper()
     let left = this.and()
     while (this.takeWord('OR')) left = { kind: 'or', left, right: this.and() }
     this.depth--
     return left
+  }
+
+  /** Deeply nested input would otherwise overflow the stack instead of failing politely. */
+  private deeper(): void {
+    if (++this.depth > 200) throw new SyntaxProblem('this expression is nested too deeply', this.now.at)
   }
 
   private and(): Expr {
@@ -241,9 +259,11 @@ class Parser {
       const type = this.tokens[this.i++].text
       return { kind: 'typed', type, value: this.string() }
     }
-    if (this.isWord('POSITION') && this.peek().text === '(') {
+    if (this.isWord('POSITION') && this.peek().text === '(' && !this.notPosition.has(this.i)) {
+      const at = this.i
       const position = this.attempt(() => this.position())
       if (position) return position
+      this.notPosition.add(at)
     }
     return this.nameOrCall()
   }
@@ -259,6 +279,8 @@ class Parser {
       return read()
     } catch (problem) {
       if (!(problem instanceof SyntaxProblem)) throw problem
+      // Too deep is too deep, however it is read.
+      if (this.depth > 200) throw problem
       this.i = i
       this.depth = depth
       return undefined
@@ -268,7 +290,9 @@ class Parser {
   private position(): Expr {
     this.i++
     this.needSymbol('(')
+    this.deeper()
     const needle = this.value()
+    this.depth--
     this.needWord('IN')
     const hay = this.expr()
     this.needSymbol(')')

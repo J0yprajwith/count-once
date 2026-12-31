@@ -3,10 +3,10 @@
 // Everything wrong with the file is collected as a problem with a line number, so a person
 // can fix the lot in one go. A model with errors can't be queried.
 import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument, type Document, type Node, type YAMLMap } from 'yaml'
-import { find, isDatePartWord, substitute, walk, type Call, type Expr } from './ast.ts'
+import { children, find, isDatePartWord, substitute, walk, type Call, type Expr } from './ast.ts'
 import { functionInfo, isAgg, isMetricCall } from './functions.ts'
-import { closest, keyOf, splitReference } from './names.ts'
-import { parseExpression, SyntaxProblem } from './parser.ts'
+import { closest, keyOf, splitReference, written } from './names.ts'
+import { explainSyntax, parseExpression, SyntaxProblem } from './parser.ts'
 import { toSql, Unsupported } from './print.ts'
 
 export const SPEC_VERSION = '0.3.0.dev0'
@@ -79,6 +79,10 @@ export interface LoadedModel {
   model?: Model
   problems: Problem[]
 }
+
+/** The name of a field or metric as a question writes it: orders.total, or "Order Lines".total. */
+export const referenceTo = (member: Field | Metric): string =>
+  member.dataset ? `${written(member.dataset.name)}.${written(member.name)}` : written(member.name)
 
 const DATA_TYPES = ['String', 'Integer', 'Decimal', 'Float', 'Boolean', 'Date', 'Time', 'DateTime', 'DateTimeTz', 'Opaque']
 const CARDINALITIES = ['ManyToOne', 'OneToMany', 'OneToOne']
@@ -344,7 +348,7 @@ class Loader {
       member.expr = parseExpression(text)
     } catch (problem) {
       if (!(problem instanceof SyntaxProblem)) throw problem
-      return this.error(`The expression of ${what} doesn’t parse: ${problem.message}, at character ${problem.at + 1} of "${text}".`, expression)
+      return this.error(`The expression of ${what} doesn’t parse: ${explainSyntax(problem, text)}`, expression)
     }
     if (find(member.expr, (e) => e.kind === 'call' && isMetricCall(e.name))) {
       return this.error(`The ${what} calls METRIC, which is reserved. Write what is inside it instead.`, expression)
@@ -444,7 +448,7 @@ class Loader {
       if (e.kind === 'call' && isWindow(e)) hasTotal = true
       if (e.kind === 'call' && isAggregate(e)) {
         hasTotal = true
-        const nested = e.args.map((arg) => find(arg, (inner) => inner.kind === 'call' && (isAggregate(inner) || isAgg(inner.name)))).find(Boolean)
+        const nested = children(e).some((part) => find(part, (inner) => inner.kind === 'call' && (isAggregate(inner) || isAgg(inner.name))))
         if (nested) this.error(`${name} has a total inside another total.`, at)
       }
     })

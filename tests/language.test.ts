@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { substitute } from '../src/core/ast.ts'
-import { FUNCTIONS } from '../src/core/functions.ts'
+import { ANSWERS_NULL, FUNCTIONS } from '../src/core/functions.ts'
 import { parseExpression, SyntaxProblem } from '../src/core/parser.ts'
-import { toSql, Unsupported } from '../src/core/print.ts'
+import { isNullWithoutRow, toSql, Unsupported } from '../src/core/print.ts'
 import { execute, type Value } from '../src/core/run.ts'
 import { openDatabase } from '../src/node-db.ts'
 import { openWasmDatabase } from './wasm-db.ts'
@@ -106,6 +106,8 @@ const VALUES: Record<string, Value> = {
   "TO_DATE('2026-05-01')": '2026-05-01',
   "CAST('2026-05-01 10:00:00' AS TIMESTAMP_NTZ)": '2026-05-01 10:00:00',
   "CAST(1.005 AS DECIMAL(10, 2))": 1.01,
+  // DuckDB's own FLOAT would give 1234567.875
+  'CAST(1234567.89 AS FLOAT)': 1234567.89,
   "TRY_CAST('x' AS INTEGER)": null,
   "CASE 2 WHEN 1 THEN 'one' WHEN 2 THEN 'two' END": 'two',
   "CASE WHEN FALSE THEN 1 END": null,
@@ -150,22 +152,44 @@ test('window functions put NULLs where the spec says, whatever DuckDB does', asy
   assert.deepEqual(await order('SUM(id) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)'), [1, 3, 5, 7])
 })
 
+// Calls that need more than the fewest arguments of one kind
+const SPECIAL: Record<string, string> = {
+  DATE_PART: "DATE_PART('day', d)", DATE_TRUNC: "DATE_TRUNC('day', d)", DATEADD: 'DATEADD(day, 1, d)', DATEDIFF: 'DATEDIFF(day, d, d)',
+  PERCENTILE_CONT: 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY n)', PERCENTILE_DISC: 'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY n)',
+  APPROX_PERCENTILE: 'APPROX_PERCENTILE(n, 0.5)', TO_DATE: "TO_DATE('2026-01-01')", TO_TIMESTAMP: "TO_TIMESTAMP('2026-01-01 10:00:00')",
+  LEFT: 'LEFT(s, 1)', RIGHT: 'RIGHT(s, 1)', SUBSTRING: 'SUBSTRING(s, 1)', SPLIT_PART: "SPLIT_PART(s, ',', 1)", LAG: 'LAG(n) OVER (ORDER BY id)',
+  ASIN: 'ASIN(0.5)', ACOS: 'ACOS(0.5)', NTILE: 'NTILE(2) OVER (ORDER BY id)', NTH_VALUE: 'NTH_VALUE(n, 2) OVER (ORDER BY id)', LOG: 'LOG(2, n)',
+}
+const DATES = ['YEAR', 'QUARTER', 'MONTH', 'DAY', 'DAYOFYEAR', 'HOUR', 'MINUTE', 'SECOND']
+const TEXT = ['CONCAT', 'LENGTH', 'LOWER', 'UPPER', 'TRIM', 'LTRIM', 'RTRIM', 'REPLACE', 'CHARINDEX', 'CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE', 'REGEXP_EXTRACT', 'REGEXP_REPLACE', 'REGEXP_COUNT']
+
+/** A call of a function with arguments of the kind it takes: n is a number, s is text, d is a date. */
+function callOf(name: string): string {
+  if (SPECIAL[name]) return SPECIAL[name]
+  const { role, arity } = FUNCTIONS[name]
+  const args = Array(arity[0]).fill(DATES.includes(name) ? "TIMESTAMP '2026-01-02 03:04:05'" : TEXT.includes(name) ? 's' : 'n') as string[]
+  if (name === 'IF' || name === 'IFF') args[0] = 'n > 1'
+  return `${name}(${args.join(', ')})${role === 'window' ? ' OVER (ORDER BY id)' : ''}`
+}
+
 test('every function in the table runs on DuckDB', async () => {
-  const special: Record<string, string> = {
-    DATE_PART: "DATE_PART('day', d)", DATE_TRUNC: "DATE_TRUNC('day', d)", DATEADD: 'DATEADD(day, 1, d)', DATEDIFF: 'DATEDIFF(day, d, d)',
-    PERCENTILE_CONT: 'PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY n)', PERCENTILE_DISC: 'PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY n)',
-    APPROX_PERCENTILE: 'APPROX_PERCENTILE(n, 0.5)', TO_DATE: "TO_DATE('2026-01-01')", TO_TIMESTAMP: "TO_TIMESTAMP('2026-01-01 10:00:00')",
-    LEFT: 'LEFT(s, 1)', RIGHT: 'RIGHT(s, 1)', SUBSTRING: 'SUBSTRING(s, 1)', SPLIT_PART: "SPLIT_PART(s, ',', 1)", LAG: 'LAG(n) OVER (ORDER BY id)',
-    ASIN: 'ASIN(0.5)', ACOS: 'ACOS(0.5)', NTILE: 'NTILE(2) OVER (ORDER BY id)', NTH_VALUE: 'NTH_VALUE(n, 2) OVER (ORDER BY id)', LOG: 'LOG(2, n)',
+  for (const name of Object.keys(FUNCTIONS)) {
+    for (const on of [db, page]) await assert.doesNotReject(execute(on, `SELECT ${sql(callOf(name))} FROM t`), name)
   }
-  const dates = ['YEAR', 'QUARTER', 'MONTH', 'DAY', 'DAYOFYEAR', 'HOUR', 'MINUTE', 'SECOND']
-  const text = ['CONCAT', 'LENGTH', 'LOWER', 'UPPER', 'TRIM', 'LTRIM', 'RTRIM', 'REPLACE', 'CHARINDEX', 'CONTAINS', 'STARTSWITH', 'ENDSWITH', 'REGEXP_LIKE', 'REGEXP_EXTRACT', 'REGEXP_REPLACE', 'REGEXP_COUNT']
-  for (const [name, { role, arity }] of Object.entries(FUNCTIONS)) {
-    const arg = dates.includes(name) ? "TIMESTAMP '2026-01-02 03:04:05'" : text.includes(name) ? 's' : 'n'
-    const args = Array(arity[0]).fill(arg) as string[]
-    if (name === 'IF' || name === 'IFF') args[0] = 'n > 1'
-    const call = special[name] ?? `${name}(${args.join(', ')})${role === 'window' ? ' OVER (ORDER BY id)' : ''}`
-    for (const on of [db, page]) await assert.doesNotReject(execute(on, `SELECT ${sql(call)} FROM t`), call)
+})
+
+test('an expression that is said to be NULL without a row really is', async () => {
+  const others = ['n', '-n', 'n + 1', '1 || s', 'n > 1', 'NOT n > 1', 'n > 1 AND n < 5', 'n IN (1, 2)', 'n BETWEEN 1 AND 2', "s LIKE 'a'", "POSITION('a' IN s)", 'CAST(n AS VARCHAR)', 'EXTRACT(YEAR FROM d)',
+    "REPLACE(s, 'a', 'b')", "REGEXP_EXTRACT(s, 'a')", "REGEXP_REPLACE(s, 'a', 'b')", "REGEXP_COUNT(s, 'a')", "CONTAINS(s, 'a')", "CHARINDEX('a', s)", 'GREATEST(n, 1)', 'ROUND(n, 1)', 'POWER(1, n)']
+  const calls = Object.entries(FUNCTIONS)
+    .filter(([name, { role }]) => role === 'scalar' && !ANSWERS_NULL.has(name))
+    .map(([name]) => callOf(name).replace(/TIMESTAMP '[^']*'/, 'CAST(d AS TIMESTAMP)').replace(/^(TO_\w+)\(.*/, '$1(s)').replace(/^(ASIN|ACOS)\(.*/, '$1(n)'))
+  for (const text of [...others, ...calls]) {
+    assert.equal(isNullWithoutRow(parseExpression(text)), true, text)
+    for (const on of [db, page]) assert.equal((await execute(on, `SELECT ${sql(text)} FROM (SELECT NULL::INTEGER AS n, NULL::VARCHAR AS s, NULL::DATE AS d)`)).rows[0][0], null, text)
+  }
+  for (const text of ['1', "COALESCE(s, 'x')", 'n IS NULL', 'n > 1 OR TRUE', 'CASE WHEN n > 1 THEN 1 ELSE 2 END', "CONCAT(s, 'x')", 'IF(n > 1, 1, 2)', 'n IS DISTINCT FROM 1', 'CURRENT_DATE']) {
+    assert.equal(isNullWithoutRow(parseExpression(text)), false, text)
   }
 })
 

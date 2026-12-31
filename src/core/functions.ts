@@ -139,6 +139,9 @@ export const FUNCTIONS: Record<string, FunctionInfo> = {
   DATEDIFF: scalar(3),
 }
 
+/** The functions that can give a value for NULL. Every other one gives NULL if any argument is NULL. */
+export const ANSWERS_NULL = new Set(['CONCAT', 'NULLIF', 'COALESCE', 'IFNULL', 'NVL', 'NVL2', 'ZEROIFNULL', 'NULLIFZERO', 'IF', 'IFF', 'PI'])
+
 /** AGG evaluates a metric inside another metric. It has its own rules, so it isn't in the table. */
 export const isAgg = (name: string): boolean => name.toUpperCase() === 'AGG'
 export const isMetricCall = (name: string): boolean => name.toUpperCase() === 'METRIC'
@@ -172,7 +175,8 @@ export const CAST_TYPES: Record<string, string> = {
   BIGINT: 'BIGINT',
   DECIMAL: 'DECIMAL',
   NUMERIC: 'DECIMAL',
-  FLOAT: 'FLOAT',
+  // DuckDB's own FLOAT keeps about seven digits, so 1234567.89 would become 1234567.875.
+  FLOAT: 'DOUBLE',
   DOUBLE: 'DOUBLE',
   BOOLEAN: 'BOOLEAN',
   DATE: 'DATE',

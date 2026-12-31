@@ -45,6 +45,8 @@ const MISTAKES: [string, string, string, number, RegExp][] = [
   ['metric without a total', '{sql: SUM(amount)}', '{sql: amount}', 12, /doesn’t add anything up/],
   ['loose field', '{sql: SUM(amount)}', '{sql: SUM(amount) / amount}', 12, /uses amount outside a total/],
   ['total in a total', '{sql: SUM(amount)}', '{sql: SUM(MAX(amount))}', 12, /total inside another total/],
+  ['total in a filter of a total', '{sql: SUM(amount)}', '{sql: SUM(amount) FILTER (WHERE SUM(amount) > 1)}', 12, /total inside another total/],
+  ['total in the order of a total', '{sql: SUM(amount)}', '{sql: PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY SUM(amount))}', 12, /total inside another total/],
   ['column instead of field', '{sql: SUM(amount)}', '{sql: SUM(amnt)}', 12, /isn’t a field of orders\. Did you mean amount/],
   ['another dataset’s field', '{sql: SUM(amount)}', '{sql: SUM(customers.customer_id)}', 12, /belongs in the model’s own metrics/],
   ['unqualified field in a model metric', 'SUM(orders.amount)', 'SUM(amount)', 20, /names the dataset too/],

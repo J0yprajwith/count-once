@@ -90,15 +90,15 @@ export async function ask(db: Database, model: Model, input: unknown, proven?: R
 }
 
 function sortRows(answer: Answer, keys: number): Answer {
-  const order = (a: Value, b: Value): number => {
+  const order = (a: Value, b: Value, i: number): number => {
     if (a === b) return 0
     if (a === null) return 1
     if (b === null) return -1
-    return typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'en', { numeric: true })
+    return (answer.numeric[i] && Number(a) - Number(b)) || String(a).localeCompare(String(b), 'en', { numeric: true })
   }
   const rows = [...answer.rows].sort((a, b) => {
     for (let i = 0; i < keys; i++) {
-      const by = order(a[i], b[i])
+      const by = order(a[i], b[i], i)
       if (by) return by
     }
     return 0
@@ -106,13 +106,16 @@ function sortRows(answer: Answer, keys: number): Answer {
   return { ...answer, rows }
 }
 
+/** Fractions that were added up in another order may differ a little at the end. Whole numbers may not. */
 export function same(a: Value, b: Value): boolean {
   if (typeof a !== 'number' || typeof b !== 'number') return a === b
-  return a === b || Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b))
+  if (!Number.isFinite(a) || !Number.isFinite(b) || (Number.isSafeInteger(a) && Number.isSafeInteger(b))) return a === b || (Number.isNaN(a) && Number.isNaN(b))
+  return Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b))
 }
 
 function compare(result: Result, right: Answer, ordinary: Answer, keys: number): void {
-  const id = (row: Value[]) => JSON.stringify(row.slice(0, keys))
+  // As text, because JSON would write infinity as null.
+  const id = (row: Value[]) => JSON.stringify(row.slice(0, keys).map((value) => [typeof value, String(value)]))
   const byKey = new Map(ordinary.rows.map((row) => [id(row), row]))
   right.rows.forEach((row, i) => {
     const other = byKey.get(id(row))
