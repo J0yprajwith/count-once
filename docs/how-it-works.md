@@ -62,23 +62,24 @@ by_refunds AS ( ... )
 
 `LEFT JOIN` matters. Order O8 is from a guest and has no customer. It lands in a group with no city instead of disappearing.
 
-Then the branches are lined up on the groups that either of them has. Three details are easy to get wrong:
+Then the branches are lined up on the groups that either of them has. Four details are easy to get wrong:
 
 - **Groups come from all branches.** If the list came from sales alone, a city with only refunds would be lost.
 - **NULL has to match NULL**, so the join uses `IS NOT DISTINCT FROM`. With `=`, the guest order's group would lose its totals.
 - **A missing group isn't always NULL.** No refunds means `SUM` gives nothing, but `COUNT` gives 0.
+- **A missing row is always NULL.** If the model says that the city is `COALESCE(city, 'unknown')`, a customer without a city is in the group *unknown*. The guest order has no customer at all, so it isn't. The SQL marks the rows that a join found, and only gives those a city.
 
 ## 5. Don't trust the model (`src/core/promises.ts`)
 
 All of this relies on each order matching *one* customer. The model says so, but a file can't make it true. If a customer was imported twice, the plain join above would count their orders twice.
 
-So the keys are checked against the data first. If a relationship holds, the SQL is as above. If not, the branch protects itself. It numbers the rows of its home and keeps one of each per group before adding up:
+So the keys are checked against the data first. If a relationship holds, and both sides have the same type, the SQL is as above. (The type matters because `7` and `007` are two ids as text and one as a number.) If not, the branch protects itself. It numbers the rows of its home and keeps one of each per group before adding up:
 
 ```sql
 SELECT city, SUM(refunds.amount) AS refunded
 FROM (
   SELECT DISTINCT customers.city AS city, refunds.count_once_row, refunds.amount
-  FROM (SELECT *, row_number() OVER () AS count_once_row FROM refunds) AS refunds
+  FROM (SELECT row_number() OVER () AS count_once_row, * FROM refunds) AS refunds
   LEFT JOIN ...
 ) AS refunds
 GROUP BY 1
@@ -99,3 +100,5 @@ The comparison is meant to be fair. The ordinary join counts a key instead of `C
 - `GROUP BY ALL` returns one row when nothing matches and the only dimension is a constant. The right answer is no rows, so the SQL groups by position instead.
 - DuckDB counts whole weeks in `date_diff`. The standard counts how many Mondays are passed.
 - A column called `order` needs quotes in an expression, and in quotes its capitals count.
+- Spreadsheets have column names with a line break in them. Indenting the SQL must not touch what is in quotes.
+- An id of 18 digits doesn't fit in a JavaScript number, so two different ids can look the same. Numbers that long are kept as text.

@@ -31,7 +31,7 @@ Count Once adds up each table by itself first, and only then puts the results si
 - **See the rows.** Each one is a slip of paper, with a pink copy behind it for every extra time it was counted
 - **See why a question has no answer.** Refunds can't be split by book genre, because a refund is for an order and an order can have several genres. An ordinary join gives numbers anyway: here they add up to 4,280 when only 1,910 was refunded
 - **Break the data.** Import one customer twice and watch the ordinary join change while the answer doesn't
-- **Use your own files.** Add CSV, TSV, Parquet or JSON files, with a model or without one. Without one, Count Once guesses a model from your columns and tells you to check it. Files are read in the browser and aren't sent anywhere
+- **Use your own files.** Add CSV, TSV, Parquet or JSON files, with a model or without one. Without one, Count Once guesses a model from your columns and tells you to check it. Files are read in the browser and aren't sent anywhere, and the page's security policy stops even a model's own SQL from sending them. For Parquet and JSON the page first downloads DuckDB's reader from extensions.duckdb.org
 - **Edit the model** and get mistakes with their line number and a suggestion
 
 ![Each row as a slip of paper, with pink copies for the extra times it was counted](docs/rows.png)
@@ -50,7 +50,7 @@ Then open the address it prints.
 ### From the command line
 
 ```bash
-npm run count-once -- ask examples/bookshop/model.yaml --data examples/bookshop/data -m order_lines.sales -m refunds.refunded -b customers.city
+node src/cli.ts ask examples/bookshop/model.yaml --data examples/bookshop/data -m order_lines.sales -m refunds.refunded -b customers.city
 ```
 
 ```
@@ -68,8 +68,10 @@ An ordinary join would have given 4 wrong numbers and 1 missing row.
 |---|---|
 | `ask <model> --data <folder>` | Answers a question about the files in a folder |
 | `sql <model>` | Prints the DuckDB SQL for a question, or the ordinary join with `--ordinary` |
-| `check <model>` | Finds mistakes in a model. With `--data`, also finds data that breaks its promises. Exits with 1 if there are any, so it works in CI |
-| `guess <folder>` | Writes a first model for a folder of files |
+| `check <model>` | Finds mistakes in a model. With `--data`, also finds columns that aren't there and data that breaks the model's promises. Exits with 1 if there are any, so it works in CI |
+| `guess <folder>` | Writes a first model for a folder of files. To keep it, add `> model.yaml` |
+
+Each command starts with `node src/cli.ts`, and `node src/cli.ts --help` lists the options.
 
 ## How it works
 
@@ -89,6 +91,7 @@ flowchart LR
 2. **A branch only joins towards one match.** From order lines to orders to customers is fine. From customers back to orders isn't, because that is where rows get repeated. If the split you asked for can only be reached backwards, the question is refused.
 3. **Branches are put together last**, when each already has one row per group. A group that is missing from one branch gets what that total gives over no rows: nothing for `SUM`, 0 for `COUNT`.
 4. **The model's promises are checked against the data.** If customers really are unique, the SQL is a plain join. If they aren't, or nobody checked, the SQL numbers the rows first and keeps one of each per group.
+5. **A row without a match has no value there.** An order without a customer isn't an order from an "unknown" city, even if the model says `COALESCE(city, 'unknown')`.
 
 [docs/how-it-works.md](docs/how-it-works.md) walks through one question from start to finish.
 
@@ -105,33 +108,37 @@ flowchart LR
 ## How it is tested
 
 ```bash
-npm test            # everything, about 20 seconds
-npm run official    # the official cases, one line each
+npm test             # the engine and the command line, about half a minute
+npm run test:page    # the page, in the Chrome you have (or Edge: set BROWSER to msedge)
+npm run official     # the official cases, one line each
 ```
 
 - **Official cases:** all 69 of Ossie's cases for the Wide Table Query Interface, and all 234 of its expressions to accept or reject. One test turns the safeguards off and checks that the right three cases fail, so a pass means something
-- **Random questions:** 1,200 on every run, over random models and messy data. The answers are compared with a slow second engine in `tests/oracle.ts` that uses loops instead of SQL and shares no code with the first. I also ran 30,000 of them once, with no differences
+- **Random questions:** 1,200 on every run, over random models and messy data: keys that repeat, keys of two fields, ids that are text in one table and numbers in the other. The answers are compared with a slow second engine in `tests/oracle.ts` that uses loops instead of SQL and shares no code with the first. I also ran 30,000 of them once, with no differences
+- **Old mistakes:** `tests/traps.test.ts` has the models and data that once gave a wrong answer, a crash or an endless wait
 - **By hand:** the bookshop has 12 order lines and 4 refunds, so its answers can be checked with a pencil
 
 ### What being right costs
 
-Sales and refunds by city over 5 million order lines, 1.25 million orders and 250,000 refunds (`npm run bench`, 2 cores, median of 7):
+Sales and refunds by city over 5 million order lines, 1.25 million orders and 250,000 refunds (`npm run bench`, 4 threads on 2 cores, median of 7):
 
 | | Time | Refunds |
 |---|---:|---:|
-| Ordinary join | 387 ms | 249,995,100 |
-| Count Once, data checked first | 425 ms | 50,000,000 |
-| Count Once, nothing checked | 711 ms | 50,000,000 |
+| Ordinary join | 401 ms | 249,995,100 |
+| Count Once, data checked first | 414 ms | 50,000,000 |
+| Count Once, nothing checked | 681 ms | 50,000,000 |
 | True total | | 50,000,000 |
 
-Checking the keys took 376 ms, once. This is one query on one machine with made-up data, so measure your own before relying on the ratio.
+Checking the keys took 395 ms, once. This is one query on one machine with made-up data, so measure your own before relying on the ratio.
 
 ## Limits
 
 - It covers Ossie's **Wide Table Query Interface** (draft 0.3.0.dev0), which means totals, splits and one filter. The standard's relational interface, with its own `AGG()` queries, isn't covered. The standard is a draft and will change
 - No sorting, limits, running totals or filters on totals. The standard refuses these for now, so Count Once does too
 - SQL is written for DuckDB only
-- A total divided by zero is infinity, because DuckDB says so. In a model, use `NULLIF(…, 0)`
+- A total divided by zero is infinity, because DuckDB says so, and `null` with `--json`, because JSON has no infinity. In a model, use `NULLIF(…, 0)`
+- Times with a time zone are turned into UTC when a file is loaded, so that everybody gets the same months
+- An id that is text in one table and a number in the other is compared as a number, so `007` matches `7`. If the text isn't a number, DuckDB stops with an error
 - If the data breaks a promise, a row still counts once per group, but it can be in two groups. A customer listed in two cities puts their orders in both
 - The "ordinary join" is one reasonable way to write the query by hand, and the careful version of it. Yours may be wrong in a different way
 
