@@ -62,6 +62,10 @@ Pune       3,450                       800  (a join says 1,600)
 -          400                         -
 
 An ordinary join would have given 4 wrong numbers and 1 missing row.
+  order_lines: it counts 3 of 12 rows more than once
+  order_lines: it leaves out 1 of 12 rows
+  refunds: it counts 4 of 4 rows more than once
+It would also add 1 row with nothing in it.
 ```
 
 | Command | What it does |
